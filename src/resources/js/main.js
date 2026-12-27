@@ -43,6 +43,9 @@ import '@pixi/canvas-display';
 import { PikachuVolleyball } from './pikavolley.js';
 import { ASSETS_PATH } from './assets_path.js';
 import { setUpUI } from './ui.js';
+import { FrameClock } from './frame_clock.js';
+import { FpsCounter } from './fps_counter.js';
+import { drawTimeStopWave } from './time_stop_wave.js';
 
 // Reference for how to use Renderer.registerPlugin:
 // https://github.com/pixijs/pixijs/blob/af3c0c6bb15aeb1049178c972e4a14bb4cabfce4/bundles/pixi.js/src/index.ts#L27-L34
@@ -84,6 +87,8 @@ document.getElementById('game-canvas-container').appendChild(renderer.view);
 renderer.render(stage); // To make the initial canvas painting stable in the Firefox browser.
 
 loader.add(ASSETS_PATH.SPRITE_SHEET);
+loader.add(ASSETS_PATH.FISHING_ROD);
+loader.add(ASSETS_PATH.FISHING_TNT);
 for (const prop in ASSETS_PATH.SOUNDS) {
   loader.add(ASSETS_PATH.SOUNDS[prop]);
 }
@@ -143,19 +148,16 @@ function setUpInitialUI() {
  */
 function setup() {
   const pikaVolley = new PikachuVolleyball(stage, loader.resources);
-  setUpUI(pikaVolley, ticker);
-  start(pikaVolley);
-}
-
-/**
- * Start the game.
- * @param {PikachuVolleyball} pikaVolley
- */
-function start(pikaVolley) {
-  ticker.maxFPS = pikaVolley.normalFPS;
+  const fpsCounter = new FpsCounter(document.getElementById('fps-counter'));
+  setUpUI(pikaVolley, fpsCounter);
+  const clock = new FrameClock();
   ticker.add(() => {
-    pikaVolley.gameLoop();
+    if (!clock.advance(ticker.deltaMS, pikaVolley)) return;
     renderer.render(stage);
+    const stop = pikaVolley.physics.timeStop;
+    if (stop)
+      drawTimeStopWave(renderer.view, stop, clock.steps / pikaVolley.normalFPS);
+    if (fpsCounter.enabled) fpsCounter.record(performance.now());
   });
   ticker.start();
 }

@@ -7,13 +7,21 @@
  */
 'use strict';
 import { AnimatedSprite } from '@pixi/sprite-animated';
+import { Texture } from '@pixi/core';
 import { Sprite } from '@pixi/sprite';
 import { Container } from '@pixi/display';
 import { Cloud, Wave, cloudAndWaveEngine } from './cloud_and_wave.js';
-import { ASSETS_PATH } from './assets_path.js';
+import { PlayerState } from './player_state.js';
+import { ASSETS_PATH, PLAYER_FRAMES } from './assets_path.js';
+import { paintSmash } from './smash_effect.js';
+import { SpriteMotion } from './frame_clock.js';
+import { SkillView } from './skill_view.js';
+import { testCourtLabel } from './selection_view.js';
+import { characterTexture } from './character_texture.js';
 
 /** @typedef {import('@pixi/loaders').LoaderResource} LoaderResource */
 /** @typedef {import('@pixi/core').Texture} Texture */
+/** @typedef {import('./physics.js').PikaPhysics} PikaPhysics */
 
 const TEXTURES = ASSETS_PATH.TEXTURES;
 
@@ -89,6 +97,7 @@ export class MenuView {
       withWho: [
         makeSpriteWithAnchorXY(textures, TEXTURES.WITH_COMPUTER, 0, 0),
         makeSpriteWithAnchorXY(textures, TEXTURES.WITH_FRIEND, 0, 0),
+        testCourtLabel(),
       ],
       sachisoft: makeSpriteWithAnchorXY(textures, TEXTURES.SACHISOFT, 0, 0),
       fight: makeSpriteWithAnchorXY(textures, TEXTURES.FIGHT, 0, 0),
@@ -110,14 +119,13 @@ export class MenuView {
     this.container.addChild(this.sittingPikachuTilesContainer);
     this.container.addChild(this.messages.pokemon);
     this.container.addChild(this.messages.pikachuVolleyball);
-    this.container.addChild(this.messages.withWho[0]);
-    this.container.addChild(this.messages.withWho[1]);
+    this.container.addChild(...this.messages.withWho);
     this.container.addChild(this.messages.sachisoft);
     this.container.addChild(this.messages.fight);
     this.initializeVisibles();
 
     this.sittingPikachuTilesDisplacement = 0;
-    this.selectedWithWho = -1; // 0: with computer, 1: with friend, -1: not selected
+    this.selectedWithWho = -1; // Computer, two players, or test court
     this.selectedWithWhoMessageSizeIncrement = 2;
   }
 
@@ -213,8 +221,7 @@ export class MenuView {
     const h = this.sittingPikachuTilesContainer.getChildAt(0).texture.height;
     this.sittingPikachuTilesDisplacement =
       (this.sittingPikachuTilesDisplacement + 2) % h;
-    this.sittingPikachuTilesContainer.x = -this.sittingPikachuTilesDisplacement;
-    this.sittingPikachuTilesContainer.y = -this.sittingPikachuTilesDisplacement;
+    this.drawTilePosition(0);
 
     if (frameCounter > 30) {
       // alpha
@@ -227,6 +234,11 @@ export class MenuView {
     if (frameCounter > 70) {
       this.sittingPikachuTilesContainer.alpha = 1;
     }
+  }
+
+  drawTilePosition(fraction) {
+    const offset = this.sittingPikachuTilesDisplacement + 2 * fraction;
+    this.sittingPikachuTilesContainer.position.set(-offset, -offset);
   }
 
   /**
@@ -278,7 +290,7 @@ export class MenuView {
 
   /**
    * referred to FUN_00405ec0
-   * Draw with who messages (with computer or with friend) as frame goes
+   * Draw game modes on the title screen.
    * @param {number} frameCounter
    */
   drawWithWhoMessages(frameCounter) {
@@ -287,9 +299,7 @@ export class MenuView {
     const h = withWho[0].texture.height;
 
     if (frameCounter === 0) {
-      for (let i = 0; i < 2; i++) {
-        withWho[i].visible = false;
-      }
+      for (const message of withWho) message.visible = false;
       return;
     }
 
@@ -297,7 +307,7 @@ export class MenuView {
       if (this.selectedWithWhoMessageSizeIncrement < 10) {
         this.selectedWithWhoMessageSizeIncrement += 1;
       }
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < withWho.length; i++) {
         const selected = Number(this.selectedWithWho === i); // 1 if selected, 0 otherwise
         const halfWidthIncrement =
           selected * (this.selectedWithWhoMessageSizeIncrement + 2);
@@ -306,7 +316,7 @@ export class MenuView {
 
         withWho[i].visible = true;
         withWho[i].x = 216 - w / 2 - halfWidthIncrement;
-        withWho[i].y = 184 + 30 * i - halfHeightIncrement;
+        withWho[i].y = 170 + 31 * i - halfHeightIncrement;
         withWho[i].width = w + 2 * halfWidthIncrement;
         withWho[i].height = h + 2 * halfHeightIncrement;
       }
@@ -336,9 +346,10 @@ export class GameView {
 
     // Display objects below
     this.bgContainer = makeBGContainer(textures);
-    const playerSprites = makePlayerAnimatedSprites(textures);
-    this.player1 = playerSprites[0];
-    this.player2 = playerSprites[1];
+    this.textures = textures;
+    const initialPose = PLAYER_FRAMES[PlayerState.NORMAL][0];
+    this.player1 = makeSpriteWithAnchorXY(textures, initialPose, 0.5, 0.5);
+    this.player2 = makeSpriteWithAnchorXY(textures, initialPose, 0.5, 0.5);
     this.ball = makeBallAnimatedSprites(textures);
     this.ballHyper = makeSpriteWithAnchorXY(
       textures,
@@ -379,6 +390,34 @@ export class GameView {
 
     this.cloudContainer = makeCloudContainer(textures);
     this.waveContainer = makeWaveContainer(textures);
+    this.motion = new SpriteMotion([
+      this.player1,
+      this.player2,
+      this.shadows.forPlayer1,
+      this.shadows.forPlayer2,
+    ]);
+    this.ballMotion = new SpriteMotion([
+      this.ball,
+      this.ballHyper,
+      this.ballTrail,
+      this.shadows.forBall,
+    ]);
+    this.scenery = new SpriteMotion([
+      ...this.cloudContainer.children,
+      ...this.waveContainer.children,
+    ]);
+
+    // Share one native-resolution pixel surface. The flash covers the court,
+    // while the colored follow-through stays behind the players and the ball.
+    const canvas = document.createElement('canvas');
+    canvas.width = 432;
+    canvas.height = 304;
+    this.smashContext = canvas.getContext('2d', { willReadFrequently: true });
+    const effect = Texture.from(canvas, { resolution: 1 });
+    this.flash = new Sprite(effect);
+    this.sparks = new Sprite(effect);
+    this.flash.visible = this.sparks.visible = false;
+    this.skills = new SkillView(resources);
 
     // container which include whole display objects
     // Should be careful on addChild order
@@ -390,17 +429,24 @@ export class GameView {
     this.container.addChild(this.shadows.forPlayer1);
     this.container.addChild(this.shadows.forPlayer2);
     this.container.addChild(this.shadows.forBall);
+    this.container.addChild(this.skills.sprite);
+    this.container.addChild(this.sparks);
     this.container.addChild(this.player1);
     this.container.addChild(this.player2);
+    this.container.addChild(this.skills.weapon);
     this.container.addChild(this.ballTrail);
     this.container.addChild(this.ballHyper);
     this.container.addChild(this.ball);
     this.container.addChild(this.punch);
     this.container.addChild(this.scoreBoards[0]);
     this.container.addChild(this.scoreBoards[1]);
+    this.recallHint = testCourtLabel(true);
+    this.recallHint.visible = false;
+    this.container.addChild(this.recallHint);
     this.container.addChild(this.messages.gameStart);
     this.container.addChild(this.messages.ready);
     this.container.addChild(this.messages.gameEnd);
+    this.container.addChild(this.flash);
 
     // location and visibility setting
     this.bgContainer.x = 0;
@@ -454,45 +500,35 @@ export class GameView {
     }
   }
 
-  /** @typedef {import("./physics").PikaPhysics} PikaPhysics */
+  setCourt(soloSide, scoring) {
+    this.player1.visible = this.shadows.forPlayer1.visible = soloSide !== 1;
+    this.player2.visible = this.shadows.forPlayer2.visible = soloSide !== 0;
+    for (const board of this.scoreBoards) board.visible = scoring;
+    this.recallHint.visible = soloSide !== null;
+    this.recallHint.position.set(soloSide === 0 ? 264 : 48, 282);
+  }
+
   /**
    * Draw players and ball in the given physics object
    * @param {PikaPhysics} physics PikaPhysics object to draw
+   * @param {boolean} snap Reset interpolation only when spawning for a serve.
    */
-  drawPlayersAndBall(physics) {
+  drawPlayersAndBall(physics, snap = false) {
     const player1 = physics.player1;
     const player2 = physics.player2;
-    const ball = physics.ball;
-
-    this.player1.x = player1.x;
-    this.player1.y = player1.y;
-    if (player1.state === 3 || player1.state === 4) {
-      this.player1.scale.x = player1.divingDirection === -1 ? -1 : 1;
-    } else {
-      this.player1.scale.x = 1;
-    }
+    drawPlayer(this.player1, player1, this.textures);
+    drawPlayer(this.player2, player2, this.textures);
     this.shadows.forPlayer1.x = player1.x;
-
-    this.player2.x = player2.x;
-    this.player2.y = player2.y;
-    if (player2.state === 3 || player2.state === 4) {
-      this.player2.scale.x = player2.divingDirection === 1 ? 1 : -1;
-    } else {
-      this.player2.scale.x = -1;
-    }
     this.shadows.forPlayer2.x = player2.x;
+    this.motion.capture(snap);
+    // Stay on the last ball and trail samples while the caster moves.
+    if (physics.timeStop) return;
+    this.skills.capturePlayers(physics, this, snap);
+    this.drawBall(physics.ball, snap);
+  }
 
-    const frameNumber1 = getFrameNumberForPlayerAnimatedSprite(
-      player1.state,
-      player1.frameNumber
-    );
-    const frameNumber2 = getFrameNumberForPlayerAnimatedSprite(
-      player2.state,
-      player2.frameNumber
-    );
-    this.player1.gotoAndStop(frameNumber1);
-    this.player2.gotoAndStop(frameNumber2);
-
+  // Recall snaps the ball and its shadow without disturbing a dash or jump.
+  drawBall(ball, snap) {
     this.ball.x = ball.x;
     this.ball.y = ball.y;
     this.shadows.forBall.x = ball.x;
@@ -500,7 +536,6 @@ export class GameView {
 
     // For punch effect, refer FUN_00402ee0
     if (ball.punchEffectRadius > 0) {
-      ball.punchEffectRadius -= 2;
       this.punch.width = 2 * ball.punchEffectRadius;
       this.punch.height = 2 * ball.punchEffectRadius;
       this.punch.x = ball.punchEffectX;
@@ -510,7 +545,9 @@ export class GameView {
       this.punch.visible = false;
     }
 
-    if (ball.isPowerHit === true) {
+    this.skills.redSpike.capture(ball, snap);
+    this.skills.sniperTrail.capture(ball, snap);
+    if (ball.isPowerHit && !ball.redTrail && !ball.sniperFlight) {
       this.ballHyper.x = ball.previousX;
       this.ballHyper.y = ball.previousY;
       this.ballTrail.x = ball.previousPreviousX;
@@ -522,6 +559,17 @@ export class GameView {
       this.ballHyper.visible = false;
       this.ballTrail.visible = false;
     }
+    this.ballMotion.capture(snap);
+  }
+
+  /** @param {import('./smash.js').SmashImpact} impact
+   * @param {number} fraction */
+  drawSmash(impact, fraction) {
+    this.flash.visible = impact.flashing;
+    this.sparks.visible = impact.frame >= 0 && !impact.flashing;
+    if (impact.frame < 0) return;
+    paintSmash(this.smashContext, impact, this, fraction);
+    this.flash.texture.baseTexture.update();
   }
 
   /**
@@ -570,6 +618,7 @@ export class GameView {
       const waveSprite = this.waveContainer.getChildAt(i);
       waveSprite.y = wave.yCoords[i];
     }
+    this.scenery.capture();
   }
 
   /**
@@ -793,34 +842,28 @@ function makeBGContainer(textures) {
 }
 
 /**
- * Make animated sprites for both players
+ * @param {Sprite} sprite
+ * @param {PikaPhysics['player1']} player
  * @param {Object.<string,Texture>} textures
- * @return {AnimatedSprite[]} [0] for player 1, [1] for player2
  */
-function makePlayerAnimatedSprites(textures) {
-  const getPlayerTexture = (i, j) => textures[TEXTURES.PIKACHU(i, j)];
-  const playerTextureArray = [];
-  for (let i = 0; i < 7; i++) {
-    if (i === 3) {
-      playerTextureArray.push(getPlayerTexture(i, 0));
-      playerTextureArray.push(getPlayerTexture(i, 1));
-    } else if (i === 4) {
-      playerTextureArray.push(getPlayerTexture(i, 0));
-    } else {
-      for (let j = 0; j < 5; j++) {
-        playerTextureArray.push(getPlayerTexture(i, j));
-      }
-    }
-  }
-  const player1AnimatedSprite = new AnimatedSprite(playerTextureArray, false);
-  const player2AnimatedSprite = new AnimatedSprite(playerTextureArray, false);
-
-  player1AnimatedSprite.anchor.x = 0.5;
-  player1AnimatedSprite.anchor.y = 0.5;
-  player2AnimatedSprite.anchor.x = 0.5;
-  player2AnimatedSprite.anchor.y = 0.5;
-
-  return [player1AnimatedSprite, player2AnimatedSprite];
+function drawPlayer(sprite, player, textures) {
+  sprite.x = player.x;
+  sprite.y = player.y;
+  const isDiving =
+    player.state === PlayerState.DIVING ||
+    player.state === PlayerState.LYING_DOWN;
+  const facingNet = player.isPlayer2 ? -1 : 1;
+  sprite.scale.x = isDiving ? player.divingDirection : facingNet;
+  sprite.scale.y = 1;
+  if (player.dash && player.dash.dx) sprite.scale.x = Math.sign(player.dash.dx);
+  sprite.texture = player.character
+    ? characterTexture(
+        textures,
+        player.character,
+        player.state,
+        player.frameNumber
+      )
+    : textures[PLAYER_FRAMES[player.state][player.frameNumber]];
 }
 
 /**
@@ -943,24 +986,4 @@ function addChildToParentAndSetLocalPosition(parent, child, x, y) {
   child.anchor.y = 0;
   child.x = x;
   child.y = y;
-}
-
-/**
- * Get frame number for player animated sprite corresponds to the player state
- *
- * number of frames for state 0, state 1 and state 2 is 5 for each.
- * number of frames for state 3 is 2.
- * number of frames for state 4 is 1.
- * number of frames for state 5, state 6 is 5 for each.
- * @param {number} state player state
- * @param {number} frameNumber
- */
-function getFrameNumberForPlayerAnimatedSprite(state, frameNumber) {
-  if (state < 4) {
-    return 5 * state + frameNumber;
-  } else if (state === 4) {
-    return 17 + frameNumber;
-  } else if (state > 4) {
-    return 18 + 5 * (state - 5) + frameNumber;
-  }
 }

@@ -220,6 +220,19 @@ span.check {
 #game-canvas-container {
   position: relative;
 }
+#fps-btn {
+  font-size: calc(0.85 * var(--font-size));
+}
+#fps-counter {
+  position: absolute;
+  right: 1%;
+  bottom: 1.5%;
+  pointer-events: none;
+  padding: 0.16em 0.42em;
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  font: bold clamp(12px, calc(var(--canvas-width) / 54), 22px) / 1.2 monospace;
+}
 #game-canvas {
   display: block;
   margin-left: auto;

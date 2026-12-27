@@ -167,6 +167,33 @@
               <div class="relative-container">
                 <button
                   type="button"
+                  id="skill-cooldown-submenu-btn"
+                  class="btn submenu-btn"
+                >
+                  Skill Cooldown &#9654;&#xfe0e;
+                </button>
+                <div id="skill-cooldown-submenu" class="submenu">
+                  <button
+                    type="button"
+                    id="skill-cooldown-time-btn"
+                    class="btn"
+                    aria-pressed="false"
+                  >
+                    <span class="check">&check; </span>Time
+                  </button>
+                  <button
+                    type="button"
+                    id="skill-cooldown-wins-btn"
+                    class="btn selected"
+                    aria-pressed="true"
+                  >
+                    <span class="check">&check; </span>Round Wins
+                  </button>
+                </div>
+              </div>
+              <div class="relative-container">
+                <button
+                  type="button"
                   id="practice-mode-submenu-btn"
                   class="btn submenu-btn"
                 >
@@ -185,6 +212,15 @@
                   </button>
                 </div>
               </div>
+              <button
+                type="button"
+                id="fps-btn"
+                class="btn"
+                aria-pressed="false"
+                aria-keyshortcuts="F2"
+              >
+                <span class="check">&check; </span>FPS (F2)
+              </button>
               <button type="button" id="reset-to-default-btn" class="btn">
                 Reset to default
               </button>
@@ -227,6 +263,7 @@
         </div>
       </div>
       <div id="game-canvas-container">
+        <span id="fps-counter" hidden></span>
         <div class="fade-in-box about" id="about-box">
           <div id="about-box-head">
             <h1>Pikachu Volleyball</h1>

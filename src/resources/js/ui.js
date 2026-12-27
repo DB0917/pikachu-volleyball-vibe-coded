@@ -6,8 +6,7 @@
 import { localStorageWrapper } from './utils/local_storage_wrapper.js';
 
 /** @typedef {import('./pikavolley.js').PikachuVolleyball} PikachuVolleyball */
-/** @typedef {import('@pixi/ticker').Ticker} Ticker */
-/** @typedef {{graphic?: string, bgm?: string, sfx?: string, speed?: string, winningScore?: string}} Options */
+/** @typedef {{graphic?: string, bgm?: string, sfx?: string, speed?: string, fps?: string, winningScore?: string, skillCooldown?: 'time'|'wins'}} Options */
 
 /**
  * Enum for "game paused by what?".
@@ -48,6 +47,7 @@ const pauseResumeManager = {
    */
   resume: function (pikaVolley, precedence) {
     if (precedence === this._precedence) {
+      for (const input of pikaVolley.keyboardArray) input.clearSkillPress();
       pikaVolley.paused = false;
       this._precedence = PauseResumePrecedence.notPaused;
     }
@@ -57,15 +57,31 @@ const pauseResumeManager = {
 /**
  * Set up the user interface: menu bar, buttons, dropdowns, submenus, etc.
  * @param {PikachuVolleyball} pikaVolley
- * @param {Ticker} ticker
+ * @param {import('./fps_counter.js').FpsCounter} fpsCounter
  */
-export function setUpUI(pikaVolley, ticker) {
+export function setUpUI(pikaVolley, fpsCounter) {
+  const fpsBtn = document.getElementById('fps-btn');
   /**
    * Apply options
    * @param {Options} options
    */
   const applyOptions = (options) => {
     setSelectedOptionsBtn(options);
+    if (options.skillCooldown) {
+      pikaVolley.setSkillCooldownMode(options.skillCooldown);
+      for (const mode of ['time', 'wins']) {
+        const btn = document.getElementById(`skill-cooldown-${mode}-btn`);
+        const selected = options.skillCooldown === mode;
+        btn.classList.toggle('selected', selected);
+        btn.setAttribute('aria-pressed', String(selected));
+      }
+    }
+    if (options.fps) {
+      const enabled = options.fps === 'on';
+      fpsCounter.setEnabled(enabled);
+      fpsBtn.classList.toggle('selected', enabled);
+      fpsBtn.setAttribute('aria-pressed', String(enabled));
+    }
     switch (options.graphic) {
       case 'sharp':
         document.getElementById('game-canvas').classList.remove('graphic-soft');
@@ -98,15 +114,12 @@ export function setUpUI(pikaVolley, ticker) {
     switch (options.speed) {
       case 'slow':
         pikaVolley.normalFPS = 20;
-        ticker.maxFPS = pikaVolley.normalFPS;
         break;
       case 'medium':
         pikaVolley.normalFPS = 25;
-        ticker.maxFPS = pikaVolley.normalFPS;
         break;
       case 'fast':
         pikaVolley.normalFPS = 30;
-        ticker.maxFPS = pikaVolley.normalFPS;
         break;
     }
     switch (options.winningScore) {
@@ -127,7 +140,15 @@ export function setUpUI(pikaVolley, ticker) {
    * @param {Options} options
    */
   const saveOptions = (options) => {
-    setSelectedOptionsBtn(options);
+    if (options.skillCooldown) {
+      localStorageWrapper.set(
+        'pv-offline-skill-cooldown',
+        options.skillCooldown
+      );
+    }
+    if (options.fps) {
+      localStorageWrapper.set('pv-offline-fps', options.fps);
+    }
     if (options.graphic) {
       localStorageWrapper.set('pv-offline-graphic', options.graphic);
     }
@@ -150,10 +171,15 @@ export function setUpUI(pikaVolley, ticker) {
    * @returns {Options}
    */
   const loadOptions = () => ({
+    skillCooldown:
+      localStorageWrapper.get('pv-offline-skill-cooldown') === 'time'
+        ? 'time'
+        : 'wins',
     graphic: localStorageWrapper.get('pv-offline-graphic'),
     bgm: localStorageWrapper.get('pv-offline-bgm'),
     sfx: localStorageWrapper.get('pv-offline-sfx'),
     speed: localStorageWrapper.get('pv-offline-speed'),
+    fps: localStorageWrapper.get('pv-offline-fps'),
     winningScore: localStorageWrapper.get('pv-offline-winningScore'),
   });
 
@@ -171,10 +197,25 @@ export function setUpUI(pikaVolley, ticker) {
 
   setUpBtns(pikaVolley, applyAndSaveOptions);
   setUpToShowDropdownsAndSubmenus(pikaVolley);
+  const toggleFps = () =>
+    applyAndSaveOptions({ fps: fpsCounter.enabled ? 'off' : 'on' });
+  fpsBtn.addEventListener('click', toggleFps);
+  fpsBtn.addEventListener('mouseover', hideSubmenus);
 
   // hide or show menubar if the user presses the "esc" key
   window.addEventListener('keydown', (event) => {
-    if (event.code === 'Escape') {
+    if (event.code === 'F2') {
+      event.preventDefault();
+      if (!event.repeat) toggleFps();
+    } else if (
+      event.code === 'KeyU' &&
+      !event.repeat &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      pikaVolley.recallBall();
+    } else if (event.code === 'Escape') {
       const menuBar = document.getElementById('menu-bar');
       if (menuBar.classList.contains('hidden')) {
         menuBar.classList.remove('hidden');
@@ -182,6 +223,12 @@ export function setUpUI(pikaVolley, ticker) {
         menuBar.classList.add('hidden');
       }
       event.preventDefault();
+    } else if (
+      event.code === 'Backspace' &&
+      pikaVolley.state === pikaVolley.selectPlayers
+    ) {
+      event.preventDefault();
+      if (!event.repeat) pikaVolley.cancelSelection();
     } else if (event.code === 'Space') {
       const aboutBox = document.getElementById('about-box');
       if (aboutBox.classList.contains('hidden')) {
@@ -191,6 +238,7 @@ export function setUpUI(pikaVolley, ticker) {
   });
 
   document.addEventListener('visibilitychange', function () {
+    fpsCounter.reset();
     if (document.visibilityState === 'visible') {
       pikaVolley.audio.unmuteAll();
     } else {
@@ -205,6 +253,13 @@ export function setUpUI(pikaVolley, ticker) {
  * @param {(options: Options) => void} applyAndSaveOptions
  */
 function setUpBtns(pikaVolley, applyAndSaveOptions) {
+  for (const skillCooldown of ['time', 'wins']) {
+    document
+      .getElementById(`skill-cooldown-${skillCooldown}-btn`)
+      .addEventListener('click', () => {
+        applyAndSaveOptions({ skillCooldown });
+      });
+  }
   const gameDropdownBtn = document.getElementById('game-dropdown-btn');
   const optionsDropdownBtn = document.getElementById('options-dropdown-btn');
   const aboutBtn = document.getElementById('about-btn');
@@ -266,10 +321,7 @@ function setUpBtns(pikaVolley, applyAndSaveOptions) {
     applyAndSaveOptions({ sfx: 'off' });
   });
 
-  // Game speed:
-  //   slow: 1 frame per 50ms = 20 FPS
-  //   medium: 1 frame per 40ms = 25 FPS
-  //   fast: 1 frame per 33ms = 30.303030... FPS
+  // These select simulation steps per second. Display FPS stays at 60.
   const slowSpeedBtn = document.getElementById('slow-speed-btn');
   const mediumSpeedBtn = document.getElementById('medium-speed-btn');
   const fastSpeedBtn = document.getElementById('fast-speed-btn');
@@ -473,6 +525,8 @@ function setUpBtns(pikaVolley, applyAndSaveOptions) {
       bgm: 'on',
       sfx: 'stereo',
       speed: 'medium',
+      fps: 'off',
+      skillCooldown: 'wins',
       winningScore: '15',
     };
     applyAndSaveOptions(defaultOptions);
@@ -585,6 +639,12 @@ function setSelectedOptionsBtn(options) {
  * @param {PikachuVolleyball} pikaVolley
  */
 function setUpToShowDropdownsAndSubmenus(pikaVolley) {
+  const cooldownButton = document.getElementById('skill-cooldown-submenu-btn');
+  for (const event of ['click', 'mouseover']) {
+    cooldownButton.addEventListener(event, () => {
+      showSubmenu('skill-cooldown-submenu-btn', 'skill-cooldown-submenu');
+    });
+  }
   // hide dropdowns and submenus if the user clicks outside of these
   window.addEventListener('click', (event) => {
     // @ts-ignore

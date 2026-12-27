@@ -4,6 +4,7 @@
 'use strict';
 import { sound, Sound, filters } from '@pixi/sound';
 import { ASSETS_PATH } from './assets_path.js';
+import { TimeStopAudio } from './time_stop_audio.js';
 
 const SOUNDS = ASSETS_PATH.SOUNDS;
 
@@ -18,11 +19,26 @@ export class PikaAudio {
    * @param {Object.<string,LoaderResource>} resources loader.resources
    */
   constructor(resources) {
-    /** @type {Object.<string,PikaStereoSound>} sounds pack */
+    // Music and the clock are global. Only positional effects need panning.
     this.sounds = {
-      bgm: new PikaStereoSound(resources[SOUNDS.BGM].sound),
+      bgm: resources[SOUNDS.BGM].sound,
       pipikachu: new PikaStereoSound(resources[SOUNDS.PIPIKACHU].sound),
-      pika: new PikaStereoSound(resources[SOUNDS.PIKA].sound),
+      dash: new PikaStereoSound(resources[SOUNDS.DASH].sound),
+      // Use the decoded shot directly so the first shot never waits for a clone.
+      sniper: resources[SOUNDS.SNIPER].sound,
+      sniperDraw: new PikaStereoSound(resources[SOUNDS.SNIPER_DRAW].sound),
+      fishingCast: resources[SOUNDS.FISHING_CAST].sound,
+      fishingReel: resources[SOUNDS.FISHING_REEL].sound,
+      fishingFuse: resources[SOUNDS.FISHING_FUSE].sound,
+      fishingBlast: resources[SOUNDS.FISHING_BLAST].sound,
+      sniperAim: resources[SOUNDS.SNIPER_AIM].sound,
+      fire: new PikaStereoSound(resources[SOUNDS.FIRE].sound),
+      fireLanding: new PikaStereoSound(resources[SOUNDS.FIRE_LANDING].sound),
+      ready: new PikaStereoSound(resources[SOUNDS.READY].sound),
+      stopTime: resources[SOUNDS.STOP_TIME].sound,
+      tick: resources[SOUNDS.TIME_TICK].sound,
+      tock: resources[SOUNDS.TIME_TOCK].sound,
+      resumeTime: resources[SOUNDS.RESUME_TIME].sound,
       chu: new PikaStereoSound(resources[SOUNDS.CHU].sound),
       pi: new PikaStereoSound(resources[SOUNDS.PI].sound),
       pikachu: new PikaStereoSound(resources[SOUNDS.PIKACHU].sound),
@@ -33,6 +49,7 @@ export class PikaAudio {
     };
 
     this.sounds.bgm.loop = true;
+    this.timeStop = new TimeStopAudio(this.sounds);
     /** @constant @type {number} proper bgm volume */
     this.properBGMVolume = 0.2;
     /** @constant @type {number} proper sfx volume */
