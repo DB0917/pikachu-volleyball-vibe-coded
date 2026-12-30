@@ -1,3 +1,12 @@
+// Both players can hit at x = 216. Live shots and CPU predictions must
+// use the hitter's side, even for a ball exactly on the centre line.
+export function spikeVelocity(player, ball, horizontal, vertical) {
+  return {
+    x: (player.isPlayer2 ? -1 : 1) * (Math.abs(horizontal) + 1) * 10,
+    y: Math.max(15, Math.abs(ball.yVelocity)) * vertical * 2,
+  };
+}
+
 // The contact step shows frame 0. Only frames 1 and 2 cost extra ticks.
 const FLASH_FRAMES = 3;
 const SPARK_FRAMES = 5;

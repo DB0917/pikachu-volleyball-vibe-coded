@@ -19,7 +19,7 @@ function setup() {
     assert.equal(player.skillId, 'dash');
   }
   const step = () => physics.runEngineForNextFrame(inputs);
-  return { step, players, inputs, ball: physics.ball };
+  return { step, players, inputs, physics, ball: physics.ball };
 }
 
 test('left, right and down lock for four steps, even if the player changes direction', () => {
@@ -117,16 +117,87 @@ test('a quick jump tap between dash steps is consumed once without changing aim'
   }
 });
 
-test('up only jumps and does not spend a dash, including while airborne', () => {
+test('up alone jumps, up with the skill dashes and stops at the ceiling', () => {
   const { players, inputs, step } = setup();
-  Object.assign(inputs[0], { yDirection: -1, skillHit: 1 });
+  inputs[0].yDirection = -1;
   step();
   assert.equal(players[0].state, PlayerState.JUMPING);
   assert.equal(players[0].y, 228);
+  inputs[0].skillHit = 1;
   step();
-  assert.equal(players[0].y, 213);
+  assert.equal(players[0].y, 192);
+  assert.equal(players[0].yVelocity, 0);
+  assert.equal(players[0].skill.charges, 0);
+  players[0].skill.recordWin();
+  for (let i = 0; i < 7; i++) step();
+  assert.equal(players[0].y, 32);
+  players[0].skill.recordWin();
+  step();
   assert.equal(players[0].dash, null);
-  assert.equal(players[0].skill.remaining, 0);
+  assert.equal(players[0].skill.charges, 1);
+});
+
+test('time mode allows three chained dashes, refills sequentially and preserves partial time', () => {
+  const { players, inputs, step, physics } = setup();
+  physics.skillCooldownMode = 'time';
+  physics.updateSkillMode();
+  const p = players[0];
+  const skill = p.skill;
+  assert.equal(skill.charges, 3);
+  for (const [dx, dy] of [
+    [0, -1],
+    [1, 0],
+    [0, 1],
+  ]) {
+    Object.assign(inputs[0], { xDirection: dx, yDirection: dy, skillHit: 1 });
+    step();
+    assert.equal(p.dash.step, 1);
+    inputs[0].skillHit = 0;
+    for (let i = 0; i < 3; i++) step();
+    assert.equal(skill.tick(1), false);
+  }
+  assert.equal(p.x, 145);
+  assert.equal(p.y, 244);
+  assert.equal(players[1].skill.charges, 3);
+  assert.equal(skill.charges, 0);
+  assert.equal(skill.remaining, 2);
+  Object.assign(inputs[0], { xDirection: -1, yDirection: 0, skillHit: 1 });
+  step();
+  assert.equal(p.dash, null);
+  assert.equal(skill.tick(2), true);
+  assert.equal(skill.charges, 1);
+  assert.equal(skill.remaining, 0);
+  p.initializeForNewRound();
+  assert.equal(skill.tick(5.25), true);
+  assert.equal(skill.charges, 2);
+  assert.equal(skill.secondsLeft, 4.75);
+  assert.equal(skill.tick(4.75), true);
+  assert.equal(skill.tick(20), false);
+  assert.equal(skill.charges, 3);
+  assert.equal(skill.secondsLeft, 0);
+});
+
+test('win mode banks one dash per win up to three and practice spends none', () => {
+  const { players, physics } = setup();
+  const skill = players[0].skill;
+  assert.equal(skill.charges, 1);
+  physics.recordRoundWinner(1);
+  assert.equal(physics.recordRoundWinner(0), true);
+  assert.equal(physics.recordRoundWinner(0), true);
+  assert.equal(physics.recordRoundWinner(0), false);
+  assert.equal(skill.charges, 3);
+  skill.spend();
+  physics.practiceMode = true;
+  physics.updateSkillMode();
+  for (let i = 0; i < 4; i++) skill.spend();
+  physics.practiceMode = false;
+  physics.updateSkillMode();
+  assert.equal(skill.charges, 2);
+  skill.spend();
+  skill.spend();
+  assert.equal(skill.remaining, 1);
+  assert.equal(skill.tick(15), false);
+  assert.equal(skill.charges, 0);
 });
 
 test('both halves stop at the wall, net or ground without sliding sideways', () => {
@@ -197,6 +268,49 @@ test('the ball can be returned during a dash and the dash is not a power hit', (
   assert.ok(ball.yVelocity < 0);
   assert.equal(ball.powerHitThisFrame, false);
   assert.equal(ball.redTrail, false);
+});
+
+test('dash adds eight pixels to each side, with no extra height or lingering reach', () => {
+  for (const side of [0, 1]) {
+    for (const [dx, dy, hit] of [
+      [40, 32, true],
+      [-40, -32, true],
+      [41, 0, false],
+      [-41, 0, false],
+      [0, -33, false],
+    ]) {
+      const { players, ball, inputs, step } = setup();
+      const p = players[side];
+      p.x = 108 + 216 * side;
+      Object.assign(inputs[side], { yDirection: -1, skillHit: 1 });
+      Object.assign(ball, { x: p.x + dx, y: 208 + dy, yVelocity: 0 });
+      step();
+      assert.equal(p.isCollisionWithBallHappened, hit);
+    }
+    const { players, ball, inputs, step } = setup();
+    const p = players[side];
+    const dir = side ? -1 : 1;
+    Object.assign(inputs[side], { xDirection: dir, skillHit: 1 });
+    step();
+    inputs[side].skillHit = inputs[side].xDirection = 0;
+    for (let i = 0; i < 3; i++) step();
+    Object.assign(ball, { x: p.x + dir * 33, y: p.y, yVelocity: 0 });
+    step();
+    assert.equal(p.dash, null);
+    assert.equal(p.isCollisionWithBallHappened, false);
+  }
+});
+
+test('a wider dash cannot hit again until the ball has separated', () => {
+  const { players, inputs, ball, step } = setup();
+  const p = players[0];
+  Object.assign(ball, { x: p.x + 12, y: 220, yVelocity: 0 });
+  step();
+  assert.ok(p.isCollisionWithBallHappened);
+  Object.assign(inputs[0], { yDirection: -1, skillHit: 1, powerHit: 1 });
+  step();
+  assert.ok(p.isCollisionWithBallHappened);
+  assert.equal(ball.powerHitThisFrame, false);
 });
 
 test('a tap records direction before key release and survives hit-stop', () => {

@@ -228,7 +228,7 @@ test('aim signals readiness at the first step after a 0.3-second hold', () => {
   }
 });
 
-test('X and both Shift keys track live holds independently of buffered presses', () => {
+test('X and right Shift track live holds independently of buffered presses', () => {
   global.window = new EventTarget();
   try {
     for (const { codes } of SKILL_KEYS) {

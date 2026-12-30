@@ -238,6 +238,18 @@ const ICONS = {
     ' roYwwwYo  ',
     '   oYYo    ',
   ],
+  reversal: [
+    '       c   ',
+    '       wc  ',
+    ' cccccwwwc ',
+    'c      wc  ',
+    'c      c  Y',
+    'c  Y      Y',
+    '  Yw      Y',
+    ' YwwwYYYYY ',
+    '  Yw       ',
+    '   Y       ',
+  ],
   dash: [
     '   c   c   ',
     '   wc  wc  ',
@@ -541,7 +553,13 @@ export class SelectionView {
           this.cooldownMode === 'time' && skill.cooldownSeconds
             ? `CD ${skill.cooldownSeconds}s`
             : winsHint;
-        label(ctx, name, x + 10, cy + (hint ? -6 : 1), 14);
+        label(
+          ctx,
+          skill.capacity ? name + ' ×' + skill.capacity : name,
+          x + 10,
+          cy + (hint ? -6 : 1),
+          14
+        );
         if (hint) {
           const trigger =
             (skill.trigger[this.lang] || skill.trigger.en) +

@@ -1,0 +1,69 @@
+ DEVELOPMENT.zh-TW.md                          |  100 [32m++++[m
+ package.json                                  |    2 [32m+[m[31m-[m
+ scripts/synthesize-sfx.cjs                    |  139 [32m++++++[m
+ src/en/index.html                             |   37 [32m++[m
+ src/ko/index.html                             |   37 [32m++[m
+ src/package.json                              |    3 [32m+[m
+ src/resources/assets/images/fishing-rod.png   |  Bin [31m0[m -> [32m1599[m bytes
+ src/resources/assets/images/fishing-tnt.png   |  Bin [31m0[m -> [32m17593[m bytes
+ src/resources/assets/sounds/dash.wav          |  Bin [31m0[m -> [32m13484[m bytes
+ src/resources/assets/sounds/fire-landing.wav  |  Bin [31m0[m -> [32m20524[m bytes
+ src/resources/assets/sounds/fire-spike.wav    |  Bin [31m0[m -> [32m32684[m bytes
+ src/resources/assets/sounds/fishing-blast.wav |  Bin [31m0[m -> [32m208222[m bytes
+ src/resources/assets/sounds/fishing-cast.wav  |  Bin [31m0[m -> [32m38350[m bytes
+ src/resources/assets/sounds/fishing-fuse.wav  |  Bin [31m0[m -> [32m38478[m bytes
+ src/resources/assets/sounds/fishing-reel.wav  |  Bin [31m0[m -> [32m31694[m bytes
+ src/resources/assets/sounds/skill-ready.wav   |  Bin [31m0[m -> [32m15404[m bytes
+ src/resources/assets/sounds/sniper-aim.wav    |  Bin [31m0[m -> [32m4844[m bytes
+ src/resources/assets/sounds/sniper-draw.mp3   |  Bin [31m0[m -> [32m23520[m bytes
+ src/resources/assets/sounds/sniper-shot.wav   |  Bin [31m0[m -> [32m190062[m bytes
+ src/resources/assets/sounds/spike.wav         |  Bin [31m0[m -> [32m15084[m bytes
+ src/resources/assets/sounds/time-resume.wav   |  Bin [31m0[m -> [32m14124[m bytes
+ src/resources/assets/sounds/time-stop.mp3     |  Bin [31m0[m -> [32m68916[m bytes
+ src/resources/assets/sounds/time-tick.wav     |  Bin [31m0[m -> [32m8044[m bytes
+ src/resources/assets/sounds/time-tock.wav     |  Bin [31m0[m -> [32m8044[m bytes
+ src/resources/js/assets_path.js               |   39 [32m+[m[31m-[m
+ src/resources/js/audio.js                     |   23 [32m+[m[31m-[m
+ src/resources/js/character_texture.js         |   41 [32m++[m
+ src/resources/js/cpu_skills.js                |  113 [32m+++++[m
+ src/resources/js/dash_effect.js               |  137 [32m++++++[m
+ src/resources/js/fishing_cast.js              |   79 [32m+++[m
+ src/resources/js/fishing_effect.js            |  101 [32m++++[m
+ src/resources/js/fps_counter.js               |   34 [32m++[m
+ src/resources/js/frame_clock.js               |  104 [32m++++[m
+ src/resources/js/keyboard.js                  |  122 [32m+++[m[31m--[m
+ src/resources/js/main.js                      |   24 [32m+[m[31m-[m
+ src/resources/js/physics.js                   |  691 [32m+++++++++++++++++[m[31m---------[m
+ src/resources/js/pikavolley.js                | 1225 [32m+++++++++++++++++++++++++++[m[31m--------------------[m
+ src/resources/js/player_state.js              |   12 [32m+[m
+ src/resources/js/red_spike_effect.js          |  135 [32m++++++[m
+ src/resources/js/selection.js                 |   89 [32m++++[m
+ src/resources/js/selection_view.js            |  564 [32m++++++++++++++++++++++[m
+ src/resources/js/skill_view.js                |  166 [32m+++++++[m
+ src/resources/js/skills.js                    |  274 [32m+++++++++++[m
+ src/resources/js/smash.js                     |   64 [32m+++[m
+ src/resources/js/smash_effect.js              |  203 [32m++++++++[m
+ src/resources/js/sniper_effect.js             |  350 [32m++++++++++++++[m
+ src/resources/js/time_stop_audio.js           |   52 [32m++[m
+ src/resources/js/time_stop_effect.js          |  112 [32m+++++[m
+ src/resources/js/time_stop_wave.js            |   87 [32m++++[m
+ src/resources/js/ui.js                        |   86 [32m+++[m[31m-[m
+ src/resources/js/utils/dark_color_scheme.js   |    2 [32m+[m[31m-[m
+ src/resources/js/view.js                      |  209 [32m++++[m[31m----[m
+ src/resources/style.css                       |   13 [32m+[m
+ src/zh/index.html                             |   37 [32m++[m
+ test/cpu-skills.test.mjs                      |  119 [32m+++++[m
+ test/dash.test.mjs                            |  330 [32m+++++++++++++[m
+ test/fishing-tnt.test.mjs                     |  137 [32m++++++[m
+ test/frame_clock.test.mjs                     |  126 [32m+++++[m
+ test/game.test.mjs                            |  121 [32m+++++[m
+ test/net.test.mjs                             |   63 [32m+++[m
+ test/selection.test.mjs                       |  139 [32m++++++[m
+ test/skills.test.mjs                          |  305 [32m++++++++++++[m
+ test/smash.test.mjs                           |  172 [32m+++++++[m
+ test/sniper.test.mjs                          |  392 [32m+++++++++++++++[m
+ test/test-court.test.mjs                      |   97 [32m++++[m
+ test/time-stop-effects.test.mjs               |  119 [32m+++++[m
+ test/time-stop.test.mjs                       |  169 [32m+++++++[m
+ webpack.dev.js                                |    3 [32m+[m[31m-[m
+ 68 files changed, 6880 insertions(+), 918 deletions(-)

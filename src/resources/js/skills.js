@@ -1,10 +1,13 @@
 export const SKILL_KEYS = [
   { label: 'X', codes: ['KeyX'] },
-  { label: 'SHIFT', codes: ['ShiftLeft', 'ShiftRight'] },
+  { label: 'RSHIFT', codes: ['ShiftRight'] },
 ];
 
 export const RED_SPIKE_SPEED = 1.5;
 const RED_SPIKE_WINS = 2;
+const REVERSAL_WINS = 2;
+const REVERSAL_SECONDS = 10;
+export const REVERSAL_DURATION = 1.72;
 const DASH_WINS = 1;
 const TIME_STOP_DURATION = 5;
 const TIME_STOP_WINS = 3;
@@ -12,7 +15,8 @@ const SNIPER_WINS = 2;
 const FISHING_WINS = 3;
 const RED_SPIKE_SECONDS = 10;
 const DASH_SECONDS = 5;
-const TIME_STOP_SECONDS = 15;
+const DASH_CAPACITY = 3;
+const TIME_STOP_SECONDS = 20;
 const SNIPER_SECONDS = 10;
 const FISHING_SECONDS = 15;
 const SNIPER_SPEED = 36;
@@ -75,6 +79,15 @@ class RedSpike extends CooldownSkill {
     ball.yVelocity *= RED_SPIKE_SPEED;
     ball.redTrail = true;
     this.spend();
+  }
+}
+
+class Reversal extends CooldownSkill {
+  startReversal(ball) {
+    const { xVelocity: vx, yVelocity: vy } = ball;
+    if (this.remaining || (!vx && !vy)) return null;
+    this.spend();
+    return { vx, vy, elapsed: 0 };
   }
 }
 
@@ -178,9 +191,59 @@ class Sniper extends CooldownSkill {
 const DASH_TRAVEL = [36, 68, 92, 109];
 
 class Dash extends CooldownSkill {
+  constructor() {
+    super(DASH_WINS, DASH_SECONDS);
+    this.capacity = DASH_CAPACITY;
+    this.timedCharges = this.capacity;
+  }
+
+  get charges() {
+    if (this.freeUse) return this.capacity;
+    return this.timeBased ? this.timedCharges : this.wins;
+  }
+
+  get remaining() {
+    return this.charges ? 0 : super.remaining;
+  }
+
+  recordWin() {
+    if (this.freeUse || this.wins === this.capacity) return false;
+    this.wins++;
+    return !this.timeBased;
+  }
+
+  tick(seconds) {
+    if (this.freeUse || this.timedCharges === this.capacity) return false;
+    this.secondsLeft -= seconds;
+    if (this.secondsLeft > 1e-9) return false;
+    // Carry fractional ticks forward. Spending another charge never
+    // restarts the current refill.
+    while (this.secondsLeft <= 1e-9) {
+      if (++this.timedCharges === this.capacity) {
+        this.secondsLeft = 0;
+        break;
+      }
+      this.secondsLeft += this.cooldownSeconds;
+    }
+    return this.timeBased;
+  }
+
+  spend() {
+    if (this.freeUse || !this.charges) return;
+    if (this.wins) this.wins--;
+    if (this.timedCharges === this.capacity)
+      this.secondsLeft = this.cooldownSeconds;
+    if (this.timedCharges) this.timedCharges--;
+  }
+
   startDash(player, direction) {
-    // Down takes priority over a held horizontal key, including 1P's F.
-    const dy = direction.yDirection === 1 ? 1 : 0;
+    // Down (including 1P's F) wins. Up + horizontal still jumps while dashing.
+    const dy =
+      direction.yDirection === 1
+        ? 1
+        : direction.xDirection
+        ? 0
+        : direction.yDirection;
     const dx = dy ? 0 : direction.xDirection;
     if ((!dx && !dy) || this.remaining > 0) return null;
     const motion = new DashMotion(player, dx, dy);
@@ -192,7 +255,7 @@ class Dash extends CooldownSkill {
 
 export class DashMotion {
   constructor(player, dx, dy) {
-    const { left, right, bottom } = player.bounds;
+    const { left, right, top, bottom } = player.bounds;
     this.dx = dx;
     this.dy = dy;
     this.startedOnGround = player.y === bottom;
@@ -201,7 +264,7 @@ export class DashMotion {
     // Stop at the first boundary without adding stationary frames.
     for (const distance of DASH_TRAVEL) {
       const x = Math.max(left, Math.min(right, player.x + dx * distance));
-      const y = Math.min(bottom, player.y + dy * distance);
+      const y = Math.max(top, Math.min(bottom, player.y + dy * distance));
       const last = this.path[this.path.length - 1];
       if (x === last.x && y === last.y) break;
       this.path.push({ x, y });
@@ -264,11 +327,20 @@ export const SKILLS = [
     create: () => new FishingTnt(FISHING_WINS, FISHING_SECONDS),
   },
   {
+    id: 'reversal',
+    name: { zh: '逆轉向量', en: 'Reversal', ko: '벡터 반전' },
+    trigger: { zh: '按', en: 'Press', ko: '키' },
+    requiredWins: REVERSAL_WINS,
+    cooldownSeconds: REVERSAL_SECONDS,
+    create: () => new Reversal(REVERSAL_WINS, REVERSAL_SECONDS),
+  },
+  {
     id: 'dash',
     name: { zh: '疾風衝刺', en: 'Dash', ko: '질풍 대시' },
-    trigger: { zh: '← ↓ → +', en: '← ↓ → +', ko: '← ↓ → +' },
+    trigger: { zh: '←↑↓→+', en: '←↑↓→+', ko: '←↑↓→+' },
     requiredWins: DASH_WINS,
     cooldownSeconds: DASH_SECONDS,
-    create: () => new Dash(DASH_WINS, DASH_SECONDS),
+    capacity: DASH_CAPACITY,
+    create: () => new Dash(),
   },
 ];

@@ -89,7 +89,7 @@ test('cooldown crosses serves, blocks only the skill and ends after two wins', (
 test('match wins accumulate through losses and each use needs a new charge', () => {
   const game = new PikaPhysics(false, false);
   const thresholds = {
-    dash: 1,
+    reversal: 2,
     'red-spike': 2,
     sniper: 2,
     'time-stop': 3,
@@ -136,10 +136,10 @@ test('both practice modes allow repeated use without spending match wins', () =>
 test('time cooldown starts ready and recharges by seconds for player and CPU', () => {
   const game = new PikaPhysics(false, true);
   const durations = {
-    dash: 5,
+    reversal: 10,
     'red-spike': 10,
     sniper: 10,
-    'time-stop': 15,
+    'time-stop': 20,
     'fishing-tnt': 15,
   };
   game.skillCooldownMode = 'time';
@@ -273,7 +273,41 @@ test('only a red strike ignites, and the effect follows physics ticks and clears
   assert.deepEqual(draw(), []);
 });
 
-test('X and either Shift register short taps, buffer during hit-stop and never repeat', () => {
+test('left Shift cannot start, hold or release the second player skill', () => {
+  global.window = new EventTarget();
+  try {
+    const keys = new PikaKeyboard(
+      'a',
+      'd',
+      'w',
+      's',
+      'z',
+      null,
+      SKILL_KEYS[1].codes
+    );
+    const press = (type, code) =>
+      window.dispatchEvent(Object.assign(new Event(type), { code }));
+    press('keydown', 'ShiftLeft');
+    keys.getInput(true);
+    keys.getInput();
+    assert.equal(keys.skillHit, 0);
+    assert.equal(keys.skillHeld, false);
+    press('keydown', 'ShiftRight');
+    keys.getInput();
+    assert.equal(keys.skillHit, 1);
+    press('keyup', 'ShiftLeft');
+    keys.getInput();
+    assert.equal(keys.skillHeld, true);
+    press('keyup', 'ShiftRight');
+    keys.getInput();
+    assert.equal(keys.skillHeld, false);
+    keys.unsubscribe();
+  } finally {
+    delete global.window;
+  }
+});
+
+test('X and right Shift register short taps, buffer during hit-stop and never repeat', () => {
   global.window = new EventTarget();
   try {
     for (const { codes } of SKILL_KEYS) {

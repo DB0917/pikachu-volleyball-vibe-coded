@@ -83,7 +83,7 @@ function compression(dash, fraction) {
   const strength = Math.sin(Math.PI * Math.pow(t, 0.72));
   return {
     t,
-    squeezeX: Math.round(7 * strength * dash.dy),
+    squeezeX: Math.round(7 * strength * Math.abs(dash.dy)),
     squeezeY: Math.round(8 * strength * Math.abs(dash.dx)),
   };
 }

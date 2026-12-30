@@ -5,6 +5,7 @@
 import { sound, Sound, filters } from '@pixi/sound';
 import { ASSETS_PATH } from './assets_path.js';
 import { TimeStopAudio } from './time_stop_audio.js';
+import { ReversalAudio } from './reversal_audio.js';
 
 const SOUNDS = ASSETS_PATH.SOUNDS;
 
@@ -39,6 +40,10 @@ export class PikaAudio {
       tick: resources[SOUNDS.TIME_TICK].sound,
       tock: resources[SOUNDS.TIME_TOCK].sound,
       resumeTime: resources[SOUNDS.RESUME_TIME].sound,
+      reversalPull: resources[SOUNDS.REVERSAL_PULL].sound,
+      reversalTurn: resources[SOUNDS.REVERSAL_TURN].sound,
+      reversalLock: resources[SOUNDS.REVERSAL_LOCK].sound,
+      reversalLaunch: resources[SOUNDS.REVERSAL_LAUNCH].sound,
       chu: new PikaStereoSound(resources[SOUNDS.CHU].sound),
       pi: new PikaStereoSound(resources[SOUNDS.PI].sound),
       pikachu: new PikaStereoSound(resources[SOUNDS.PIKACHU].sound),
@@ -55,6 +60,7 @@ export class PikaAudio {
     /** @constant @type {number} proper sfx volume */
     this.properSFXVolume = 0.35;
     this.adjustVolume();
+    this.reversal = new ReversalAudio(this.sounds);
   }
 
   /**
@@ -75,13 +81,8 @@ export class PikaAudio {
    * @param {boolean} turnOn turnOn? turnOff
    */
   turnBGMVolume(turnOn) {
-    let volume;
-    if (turnOn) {
-      volume = this.properBGMVolume;
-    } else {
-      volume = 0;
-    }
-    this.sounds.bgm.volume = volume;
+    // The player's preference is independent of the current skill fade.
+    this.sounds.bgm.muted = !turnOn;
   }
 
   /**

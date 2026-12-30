@@ -45,6 +45,7 @@ import { ASSETS_PATH } from './assets_path.js';
 import { setUpUI } from './ui.js';
 import { FrameClock } from './frame_clock.js';
 import { FpsCounter } from './fps_counter.js';
+import { drawReversal, reversalFrame } from './reversal_effect.js';
 import { drawTimeStopWave } from './time_stop_wave.js';
 
 // Reference for how to use Renderer.registerPlugin:
@@ -152,8 +153,17 @@ function setup() {
   setUpUI(pikaVolley, fpsCounter);
   const clock = new FrameClock();
   ticker.add(() => {
+    if (!pikaVolley.paused && !pikaVolley.physics.timeStop) {
+      pikaVolley.audio.reversal.advanceMusic(ticker.deltaMS / 1000);
+    }
     if (!clock.advance(ticker.deltaMS, pikaVolley)) return;
     renderer.render(stage);
+    const { reversal, ball } = pikaVolley.physics;
+    if (reversal) {
+      const frame = reversalFrame(reversal, clock.steps / pikaVolley.normalFPS);
+      if (!pikaVolley.paused) pikaVolley.audio.reversal.update(frame);
+      drawReversal(renderer.view, ball, frame);
+    }
     const stop = pikaVolley.physics.timeStop;
     if (stop)
       drawTimeStopWave(renderer.view, stop, clock.steps / pikaVolley.normalFPS);

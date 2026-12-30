@@ -137,3 +137,62 @@ render(
     (band + sweep(t, 110, 1150, 0.081)) * decay(t, 0.044) +
     (low + sweep(t, 324, 75, 0.026)) * decay(t, 0.063)
 );
+
+// Reversal: a pressure drop, then a reverse swell as the dial grows.
+render('reversal-pull', 0.53, 0.82, (t, low, band, air) => {
+  const untilTurn = 0.53 - t;
+  const suction = decay(untilTurn, 0.135);
+  return (
+    (1.2 * sweep(t, 340, 64, 0.032) + 0.6 * low) * decay(t, 0.12) +
+    (band + air) * decay(t, 0.018) +
+    suction *
+      (0.91 * low +
+        0.84 * band +
+        0.24 * air +
+        0.52 * sweep(untilTurn, 1260, 135, 0.088) +
+        0.24 * sweep(untilTurn, 1990, 280, 0.07))
+  );
+});
+
+// A steel pawl snaps forward and seats with a quieter double click.
+// The game varies playback speed for the six accelerating turns.
+render('reversal-turn', 0.126, 0.67, (t, low, band, air) => {
+  const latch = Math.max(0, t - 0.038);
+  return (
+    (1.55 * air + 1.8 * band) * decay(t, 0.006) +
+    1.17 * sweep(t, 890, 215, 0.008) * decay(t, 0.029) +
+    (0.52 * Math.sin(tau * 1650 * t) + 0.26 * Math.sin(tau * 2840 * t)) *
+      decay(t, 0.023) +
+    0.42 * (band + low) * decay(t, 0.045) +
+    (t > 0.038
+      ? (band + 0.56 * sweep(latch, 2370, 630, 0.004)) * decay(latch, 0.009)
+      : 0)
+  );
+});
+
+// Gold ring: punch through the ratchet with a short sub hit and glassy tail.
+render(
+  'reversal-lock',
+  0.31,
+  0.93,
+  (t, low, band, air) =>
+    (1.75 * band + 1.1 * air) * decay(t, 0.015) +
+    1.66 * sweep(t, 290, 64, 0.02) * decay(t, 0.086) +
+    0.71 * sweep(t, 750, 151, 0.009) * decay(t, 0.05) +
+    (0.77 * low +
+      0.22 * Math.sin(tau * 1310 * t) +
+      0.15 * Math.sin(tau * 2106 * t)) *
+      decay(t, 0.096)
+);
+
+// The short release leaves space for an immediate return on the court.
+render(
+  'reversal-launch',
+  0.19,
+  0.78,
+  (t, low, band, air) =>
+    (1.13 * sweep(t, 1480, 98, 0.021) + 0.57 * low) * decay(t, 0.042) +
+    (1 - decay(t, 0.006)) *
+      (1.2 * band + 0.5 * air + 0.66 * low) *
+      decay(t, 0.048)
+);

@@ -140,6 +140,12 @@ export class PikachuVolleyball {
     }
     const game = this.view.game;
     if (!game.visible) return;
+    if (this.physics.reversal) {
+      game.motion.draw(1);
+      game.ballMotion.draw(1);
+      game.scenery.draw(1);
+      return;
+    }
     const freeze =
       this.smash.flashing ||
       this.state === this.afterEndOfRound ||
@@ -149,6 +155,7 @@ export class PikachuVolleyball {
     const stop = this.physics.timeStop;
     const worldFraction = stop ? 1 : motionFraction;
     game.ballMotion.draw(worldFraction);
+    game.drawNetSpark(this.physics.ball.netSpark, worldFraction);
     game.scenery.draw(worldFraction);
     game.skills.draw(
       this.players,
@@ -165,6 +172,17 @@ export class PikachuVolleyball {
   /** Advance one complete simulation step. */
   gameLoop() {
     if (this.paused === true) {
+      return;
+    }
+    // Consume input edges during the cut-in without queuing a second cast.
+    if (this.physics.reversal) {
+      for (const keyboard of this.keyboardArray) keyboard.getInput();
+      this.physics.advanceReversal(1 / this.normalFPS);
+      if (!this.physics.reversal) {
+        this.audio.reversal.release();
+        this.view.game.drawPlayersAndBall(this.physics, true);
+        this.view.game.scenery.capture(true);
+      }
       return;
     }
     if (this.view.game.visible && !this.gameEnded) {
@@ -444,6 +462,7 @@ export class PikachuVolleyball {
     }
     this.smash.reset();
     this.physics.recallBall();
+    this.audio.reversal.reset();
     this.audio.sounds.fishingFuse.stop();
     this.view.game.drawBall(this.physics.ball, true);
   }
@@ -472,8 +491,15 @@ export class PikachuVolleyball {
       1 / this.normalFPS,
       !this.roundEnded && !this.gameEnded
     );
+    if (this.physics.reversal) {
+      this.audio.reversal.start();
+      this.smash.reset();
+      this.view.game.drawSmash(this.smash, 0);
+      return;
+    }
     const stop = this.physics.timeStop;
     this.audio.timeStop.update(stop);
+    if (!stop) this.audio.reversal.resumeMusic();
     if (previousCast && !this.physics.fishing)
       this.audio.sounds.fishingFuse.stop();
     const cue = this.physics.fishingCue;
@@ -655,6 +681,8 @@ export class PikachuVolleyball {
    * Called if restart button clicked
    */
   restart() {
+    this.physics.reversal = null;
+    this.audio.reversal.reset(true);
     this.physics.fishing = null;
     this.audio.sounds.fishingFuse.stop();
     this.audio.timeStop.reset();

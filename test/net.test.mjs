@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PikaPhysics, PikaUserInput } from '../src/resources/js/physics.js';
+import { PlayerState } from '../src/resources/js/player_state.js';
 
 function shot(x, y, xVelocity, yVelocity, flags = {}) {
   const game = new PikaPhysics(false, false);
@@ -27,11 +28,59 @@ test('both net faces reflect the remaining travel for all shot types', () => {
   }
 });
 
-test('rising shots cannot pass through a net face before clearing the centre', () => {
-  const { ball } = shot(188, 184, 28, -20, { sniperFlight: true });
+test('rising shots still reflect off the shaft before clearing the centre', () => {
+  const { ball } = shot(188, 200, 28, -30, { sniperFlight: true });
   assert.equal(ball.x, 166);
   assert.equal(ball.xVelocity, -28);
-  assert.equal(ball.y, 164);
+  assert.equal(ball.y, 170);
+});
+
+test('shots clipping only the corners of the old rectangle clear the cap', () => {
+  for (const dir of [1, -1]) {
+    const rising = shot(216 - dir * 28, 184, dir * 28, -20).ball;
+    assert.equal(rising.x, 216);
+    assert.equal(rising.xVelocity, dir * 28);
+    const falling = shot(216 - dir * 4, 146, dir * 20, 31).ball;
+    assert.equal(falling.y, 177);
+    assert.equal(falling.yVelocity, 32);
+    assert.equal(falling.xVelocity, dir * 20);
+  }
+});
+
+test('a spike struck on the centre line travels toward the opponent on both halves', () => {
+  for (const side of [0, 1]) {
+    const game = new PikaPhysics(false, false);
+    const inputs = [new PikaUserInput(), new PikaUserInput()];
+    const player = side ? game.player2 : game.player1;
+    const dir = side ? -1 : 1;
+    Object.assign(player, {
+      x: 216 - dir * 32,
+      y: 110,
+      state: PlayerState.JUMPING,
+    });
+    Object.assign(game.ball, { x: 216, y: 115, yVelocity: 1 });
+    Object.assign(inputs[side], {
+      xDirection: dir,
+      yDirection: 1,
+      powerHit: 1,
+    });
+    game.runEngineForNextFrame(inputs);
+    assert.equal(game.ball.xVelocity, dir * 20);
+    assert.equal(game.ball.yVelocity, 30);
+    for (let i = 0; i < 3; i++) game.runEngineForNextFrame(inputs);
+    assert.equal(game.ball.x, 216 + dir * 60);
+    assert.ok(game.ball.yVelocity > 0);
+  }
+});
+
+test('a steep shot grazing the far shoulder deflects outward on either side', () => {
+  for (const dir of [-1, 1]) {
+    const { ball } = shot(216, 150, dir * 12, 50);
+    assert.equal(ball.x, 216 + dir * 29);
+    assert.equal(ball.y, 183);
+    assert.equal(ball.xVelocity, dir * 50);
+    assert.equal(ball.yVelocity, 13);
+  }
 });
 
 test('a steep shot hits the cap even when its endpoint is outside the net', () => {

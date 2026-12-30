@@ -84,6 +84,7 @@ test('four skins cycle independently of the signed skill reel and apply to the m
   tap({ xDirection: -1 });
   for (const id of [
     'dash',
+    'reversal',
     'fishing-tnt',
     'sniper',
     'time-stop',
@@ -95,7 +96,7 @@ test('four skins cycle independently of the signed skill reel and apply to the m
     assert.equal(pick.skill.id, id);
     assert.equal(pick.character.id, 'frost');
   }
-  assert.equal(pick.skillTurn, -7);
+  assert.equal(pick.skillTurn, -8);
   assert.equal(pick.skillAt(pick.skillTurn + 1).id, 'none');
   const player = new PikaPhysics(false, false).player1;
   pick.apply(player);

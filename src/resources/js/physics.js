@@ -27,13 +27,24 @@
  *
  */
 'use strict';
-import { PlayerState } from './player_state.js';
+import { aimDashFinish, planDashCombo, prepareFlatSet } from './cpu_dash.js';
+import {
+  PlayerState,
+  touchesBall,
+  JUMP_SPEED,
+  RUN_SPEED,
+  PLAYER_HALF_LENGTH,
+} from './player_state.js';
+import { spikeVelocity } from './smash.js';
 import { rand } from './rand.js';
+import { REVERSAL_DURATION } from './skills.js';
 import { BLAST_TIME, CAST_TIME, FishingCast } from './fishing_cast.js';
 import {
+  aimCpuReturn,
   chooseCpuSkill,
   cpuFishingAim,
   cpuWantsTimeStop,
+  cpuWantsReversal,
   steerFrozenCpu,
 } from './cpu_skills.js';
 
@@ -42,21 +53,18 @@ const GROUND_WIDTH = 432;
 /** @constant @type {number} ground half-width, it is also the net pillar x coordinate */
 export const GROUND_HALF_WIDTH = (GROUND_WIDTH / 2) | 0; // integer division
 /** @constant @type {number} player (Pikachu) length: width = height = 64 */
-const PLAYER_LENGTH = 64;
-/** @constant @type {number} player half length */
-const PLAYER_HALF_LENGTH = (PLAYER_LENGTH / 2) | 0; // integer division
+const PLAYER_LENGTH = PLAYER_HALF_LENGTH * 2;
 /** @constant @type {number} player's y coordinate when they are touching ground */
 const PLAYER_TOUCHING_GROUND_Y_COORD = 244;
 /** @constant @type {number} ball's radius */
 const BALL_RADIUS = 20;
 /** @constant @type {number} ball's y coordinate when it is touching ground */
 const BALL_TOUCHING_GROUND_Y_COORD = 252;
-/** @constant @type {number} net pillar's half width (this value is on this physics engine only, not on the sprite pixel size) */
-const NET_PILLAR_HALF_WIDTH = 25;
-/** @constant @type {number} net pillar top's top side y coordinate */
-const NET_PILLAR_TOP_TOP_Y_COORD = 176;
-/** @constant @type {number} net pillar top's bottom side y coordinate (this value is on this physics engine only) */
-const NET_PILLAR_TOP_BOTTOM_Y_COORD = 192;
+// Preserve the original clearance along the shaft. At the top only the
+// cap blocks a downward shot. The clearance grows by one pixel per row.
+const NET_HALF_WIDTH = 25;
+const NET_CAP_HALF_WIDTH = NET_HALF_WIDTH - BALL_RADIUS;
+const NET_TOP = 176;
 
 /**
  * It's for to limit the looping number of the infinite loops.
@@ -85,6 +93,7 @@ export class PikaPhysics {
     this.player1 = new Player(false, isPlayer1Computer);
     this.player2 = new Player(true, isPlayer2Computer);
     this.ball = new Ball(false);
+    this.reversal = null;
     this.timeStop = null;
     this.fishing = null;
     this.fishingCue = null;
@@ -110,6 +119,7 @@ export class PikaPhysics {
 
   recallBall() {
     if (this.soloSide === null) return;
+    this.reversal = null;
     this.fishing = this.fishingCue = null;
     this.ball.initializeForNewRound(this.soloSide === 1);
     this.ball.rotation = this.ball.fineRotation = 0;
@@ -118,25 +128,43 @@ export class PikaPhysics {
     this.player2.isCollisionWithBallHappened = false;
   }
 
-  tryTimeStop(inputs) {
+  advanceReversal(seconds) {
+    const cast = this.reversal;
+    cast.elapsed += seconds;
+    if (cast.elapsed < REVERSAL_DURATION - 1e-9) return;
+    const ball = this.ball;
+    ball.xVelocity = -cast.vx;
+    ball.yVelocity = -cast.vy;
+    ball.previousX = ball.previousPreviousX = ball.x;
+    ball.previousY = ball.previousPreviousY = ball.y;
+    calculateExpectedLandingPointXFor(ball);
+    this.reversal = null;
+  }
+
+  tryFreezeSkill(inputs) {
     // If both players press on the same tick, the side with the ball wins.
     const first = this.ball.x < GROUND_HALF_WIDTH ? 0 : 1;
     for (const side of [first, 1 - first]) {
       if (this.soloSide !== null && side !== this.soloSide) continue;
       const player = side === 0 ? this.player1 : this.player2;
-      const pressed = player.isComputer
-        ? !(this.fishing && this.fishing.hook) &&
-          cpuWantsTimeStop(player, this.ball)
-        : inputs[side].skillHit;
-      if (
-        !player.skill.startTimeStop ||
-        player.skill.remaining ||
-        !pressed ||
-        player.gameEnded ||
-        !canControlPlayer(player)
-      ) {
+      const { skill } = player;
+      if (skill.remaining || player.gameEnded || !canControlPlayer(player))
+        continue;
+      if (skill.startReversal) {
+        if (this.fishing && this.fishing.hook) continue;
+        const pressed = player.isComputer
+          ? cpuWantsReversal(player, this.ball, predictLandingX)
+          : inputs[side].skillHit;
+        if (pressed) this.reversal = skill.startReversal(this.ball);
+        if (this.reversal) return;
         continue;
       }
+      if (!skill.startTimeStop) continue;
+      const pressed = player.isComputer
+        ? !(this.fishing && this.fishing.hook) &&
+          cpuWantsTimeStop(player, this.ball, advanceBall)
+        : inputs[side].skillHit;
+      if (!pressed) continue;
       this.timeStop = player.skill.startTimeStop(side, player);
       if (this.timeStop) return;
     }
@@ -149,6 +177,10 @@ export class PikaPhysics {
    * @return {boolean} Is ball touching ground?
    */
   runEngineForNextFrame(userInputArray, seconds = 1 / 25, allowSkills = true) {
+    if (this.reversal) {
+      this.advanceReversal(seconds);
+      return false;
+    }
     this.updateSkillMode();
     this.ball.powerHitThisFrame = false;
     this.ball.sniperShot = null;
@@ -161,7 +193,8 @@ export class PikaPhysics {
       this.timeStop.remaining -= seconds;
       if (this.timeStop.remaining < 1e-9) this.timeStop = null;
     }
-    if (!this.timeStop && allowSkills) this.tryTimeStop(userInputArray);
+    if (!this.timeStop && allowSkills) this.tryFreezeSkill(userInputArray);
+    if (this.reversal) return false;
     if (this.timeStop) {
       // Skip the entire world step. In particular, don't zero the incoming
       // velocity: both an early return and a timeout need that momentum.
@@ -185,6 +218,9 @@ export class PikaPhysics {
         this.timeStop = null;
       }
       return false;
+    }
+    if (this.ball.netSpark && ++this.ball.netSpark.age >= 5) {
+      this.ball.netSpark = null;
     }
     const isBallTouchingGround = physicsEngine(
       this.player1,
@@ -328,7 +364,7 @@ class Player {
     this.isComputer = isComputer; // 0xA4
     this.character = null;
     this.skillId = 'none';
-    /** @type {{remaining?: number, requiredWins?: number, freeUse?: boolean, recordWin?: () => boolean, onPowerHit?: (ball: Ball) => void, onRoundStart?: Function, startDash?: Function, startTimeStop?: Function, updateSniper?: Function}} */
+    /** @type {{remaining?: number, requiredWins?: number, freeUse?: boolean, recordWin?: () => boolean, onPowerHit?: (ball: Ball) => void, onRoundStart?: Function, startDash?: Function, startTimeStop?: Function, startReversal?: Function, updateSniper?: Function}} */
     this.skill = {};
     const origin = isPlayer2 ? GROUND_HALF_WIDTH : 0;
     this.bounds = {
@@ -393,6 +429,7 @@ class Player {
     this.sniper = null;
     /** @type {import('./skills.js').DashMotion | null} */
     this.dash = null;
+    this.dashCombo = null;
 
     /** @type {PlayerState} */
     this.state = PlayerState.NORMAL; // 0xC0   // initialized to 0
@@ -484,6 +521,7 @@ class Ball {
     this.yVelocity = 1; // 0x3C  // initialized to 1
     /** @type {number} punch effect radius */
     this.punchEffectRadius = 0; // 0x4c // initialized to 0
+    this.netSpark = null;
     /** @type {boolean} is power hit */
     this.isPowerHit = false; // 0x68  // initialized to 0 i.e. false
     // A contact is a single event, even when returning an existing power shot.
@@ -568,7 +606,24 @@ function physicsEngine(
 
     // FUN_00402810 omitted: this javascript code is refactored not to need this function
 
-    resolvePlayerContact(ball, player, userInputArray[i]);
+    const hit = resolvePlayerContact(ball, player, userInputArray[i]);
+    if (
+      hit &&
+      player.isComputer &&
+      player.skill.startDash &&
+      !player.dash &&
+      allowSkills &&
+      !endedPlay &&
+      !player.skill.remaining &&
+      canControlPlayer(player)
+    ) {
+      player.dashCombo = planDashCombo(
+        player,
+        ball,
+        i === 0 ? player2 : player1,
+        advanceBall
+      );
+    }
   }
 
   // FUN_00403040
@@ -580,11 +635,7 @@ function physicsEngine(
 
 // Only a new contact returns the ball and releases time stop.
 function resolvePlayerContact(ball, player, input) {
-  const touching = isCollisionBetweenBallAndPlayerHappened(
-    ball,
-    player.x,
-    player.y
-  );
+  const touching = touchesBall(ball, player);
   const hit = touching && !player.isCollisionWithBallHappened;
   player.isCollisionWithBallHappened = touching;
   if (hit) processCollisionBetweenBallAndPlayer(ball, player, input);
@@ -597,25 +648,6 @@ function canControlPlayer(player) {
     player.state === PlayerState.JUMPING ||
     player.state === PlayerState.POWER_HIT
   );
-}
-
-/**
- * FUN_00403070
- * Is collision between ball and player happened?
- * @param {Ball} ball
- * @param {Player["x"]} playerX player.x
- * @param {Player["y"]} playerY player.y
- * @return {boolean}
- */
-function isCollisionBetweenBallAndPlayerHappened(ball, playerX, playerY) {
-  let diff = ball.x - playerX;
-  if (Math.abs(diff) <= PLAYER_HALF_LENGTH) {
-    diff = ball.y - playerY;
-    if (Math.abs(diff) <= PLAYER_HALF_LENGTH) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /**
@@ -649,7 +681,7 @@ function processCollisionBetweenBallAndWorldAndSetBallPosition(ball) {
   ball.fineRotation = futureFineRotation;
   ball.rotation = (ball.fineRotation / 10) | 0; // integer division
 
-  if (advanceBall(ball)) {
+  if (advanceBall(ball, true)) {
     // FUN_00408470 omitted
     // the function omitted above receives 100 * (ball.x - 216),
     // i.e. horizontal displacement from net maybe for stereo sound?
@@ -694,7 +726,14 @@ function processPlayerMovementAndSetPlayerPosition(
     letComputerDecideUserInput(player, ball, theOtherPlayer, userInput);
     if (frozenBall) steerFrozenCpu(player, ball, userInput);
     else if (allowCpuSkills && !landed) {
-      chooseCpuSkill(player, ball, theOtherPlayer, userInput, predictLandingX);
+      chooseCpuSkill(
+        player,
+        ball,
+        theOtherPlayer,
+        userInput,
+        predictLandingX,
+        advanceBall
+      );
     }
   }
 
@@ -724,8 +763,9 @@ function processPlayerMovementAndSetPlayerPosition(
     if (player.dash) player.sound.dash = true;
   }
   if (player.dash) {
-    // A ground dash owns only X. Air dashes still hold their starting height.
-    if (player.dash.startedOnGround) moveVertically(player, userInput, canMove);
+    // Only a horizontal dash started on the ground can also take a jump.
+    if (player.dash.startedOnGround && !player.dash.dy)
+      moveVertically(player, userInput, canMove);
     player.dash.advance(player);
     if (player.dash.dy !== 0) player.yVelocity = 0;
     if (player.y === player.bounds.bottom) {
@@ -741,13 +781,31 @@ function processPlayerMovementAndSetPlayerPosition(
     moveVertically(player, userInput, canMove);
   }
 
+  if (
+    player.isComputer &&
+    (frozenBall || (player.skill.startDash && allowCpuSkills && !landed)) &&
+    (player.state === PlayerState.JUMPING ||
+      player.state === PlayerState.POWER_HIT) &&
+    !player.isCollisionWithBallHappened &&
+    touchesBall(ball, player)
+  ) {
+    if (frozenBall || player.dash) {
+      if (
+        frozenBall ||
+        !aimDashFinish(player, ball, theOtherPlayer, userInput, advanceBall)
+      )
+        aimCpuReturn(player, ball, theOtherPlayer, userInput, predictLandingX);
+    } else if (!player.skill.remaining) {
+      prepareFlatSet(player, ball, theOtherPlayer, userInput, advanceBall);
+    }
+  }
   updatePlayerAction(player, userInput);
 }
 
 function moveHorizontally(player, userInput, canMove) {
   let playerVelocityX = 0;
   if (canMove) {
-    playerVelocityX = userInput.xDirection * 6;
+    playerVelocityX = userInput.xDirection * RUN_SPEED;
   } else if (player.state === PlayerState.DIVING) {
     playerVelocityX = player.divingDirection * 8;
   }
@@ -763,7 +821,7 @@ function moveVertically(player, userInput, canMove) {
     (userInput.yDirection === -1 || (player.dash && userInput.jumpPressed)) &&
     player.y === PLAYER_TOUCHING_GROUND_Y_COORD // player is touching on the ground
   ) {
-    player.yVelocity = -16;
+    player.yVelocity = JUMP_SPEED;
     player.state = PlayerState.JUMPING;
     player.frameNumber = 0;
     // maybe-stereo-sound function FUN_00408470 (0x90) omitted:
@@ -928,15 +986,17 @@ function processCollisionBetweenBallAndPlayer(ball, player, userInput) {
 
   // player is jumping and power hitting
   if (player.state === PlayerState.POWER_HIT) {
-    if (ball.x < GROUND_HALF_WIDTH) {
-      ball.xVelocity = (Math.abs(userInput.xDirection) + 1) * 10;
-    } else {
-      ball.xVelocity = -(Math.abs(userInput.xDirection) + 1) * 10;
-    }
+    const velocity = spikeVelocity(
+      player,
+      ball,
+      userInput.xDirection,
+      userInput.yDirection
+    );
+    ball.xVelocity = velocity.x;
+    ball.yVelocity = velocity.y;
     ball.punchEffectX = ball.x;
     ball.punchEffectY = ball.y;
 
-    ball.yVelocity = Math.abs(ball.yVelocity) * userInput.yDirection * 2;
     if (player.skillSwing && player.skill.remaining === 0) {
       player.skill.onPowerHit(ball);
       player.skillSwing = false;
@@ -958,49 +1018,75 @@ function processCollisionBetweenBallAndPlayer(ball, player, userInput) {
 // Shared by the live court and landing predictions. Test the moving centre
 // against the net bounds (already expanded for the radius of the ball).
 // Reflect only the distance remaining after the first contact.
-function advanceBall(ball) {
+function advanceBall(ball, live = false) {
   const { x, y } = ball;
   let vx = ball.xVelocity,
     vy = ball.yVelocity;
   if (x + vx < BALL_RADIUS || x + vx > GROUND_WIDTH) vx = -vx;
   if (y + vy < 0) vy = 1;
 
-  const left = GROUND_HALF_WIDTH - NET_PILLAR_HALF_WIDTH;
-  const right = GROUND_HALF_WIDTH + NET_PILLAR_HALF_WIDTH;
-  const top = NET_PILLAR_TOP_TOP_Y_COORD;
-  let nextX = x + vx,
-    nextY = y + vy;
-
-  // A steep downward shot can skip the entire top band in one tick.
-  if (vy > 0 && y <= top && nextY >= top) {
-    const atTop = x + vx * ((top - y) / vy);
-    if (atTop >= left && atTop <= right) {
-      nextY = 2 * top - nextY;
-      vy = -vy;
-    }
-  }
-  // Check the near face, not the centre line. A rising shot can graze
-  // the side even if it would be high enough by the time it reached midcourt.
-  const face = vx > 0 ? left : right;
-  if (x > left && x < right && y > top) {
-    // Recover an overlapping ball without letting it switch sides.
-    if (y <= NET_PILLAR_TOP_BOTTOM_Y_COORD && vy > 0) {
-      vy = -vy;
-      nextY = y + vy;
-    }
-    vx = x < GROUND_HALF_WIDTH ? -Math.abs(vx) : Math.abs(vx);
+  let nextX = x + vx;
+  let nextY = y + vy;
+  // Mirror the near side about the centre line. In these coordinates the
+  // net occupies u <= 25, v >= 0 and u <= 5 + v. Sweep all three faces so
+  // even a shot crossing the entire cap in one tick hits the correct one.
+  const v = y - NET_TOP;
+  // A steep ball may already be on the far side as it reaches net height.
+  const atTop = v < 0 && vy > 0 ? x - (vx * v) / vy : x;
+  const side = atTop < GROUND_HALF_WIDTH ? -1 : 1;
+  const u = (x - GROUND_HALF_WIDTH) * side;
+  const du = vx * side;
+  const gap = u - NET_CAP_HALF_WIDTH - v;
+  const faceTime = du < 0 ? (NET_HALF_WIDTH - u) / du : -1;
+  const faceY = y + vy * faceTime;
+  if (v > 0 && u < NET_HALF_WIDTH && gap < 0) {
+    // Recover a ball already inside the net without crossing the centre.
+    vx = side * Math.abs(vx);
+    if (v < BALL_RADIUS) vy = -Math.abs(vy);
     nextX = x + vx;
-  } else if (vx && (nextY > top || y > top)) {
-    const t = (face - x) / vx;
-    const atFace = y + t * vy;
-    if (
-      t >= 0 &&
-      t <= 1 &&
-      atFace > top &&
-      atFace <= BALL_TOUCHING_GROUND_Y_COORD
-    ) {
-      nextX = 2 * face - nextX;
-      vx = -vx;
+    nextY = y + vy;
+  } else if (
+    vy > 0 &&
+    v <= 0 &&
+    v + vy >= 0 &&
+    Math.abs(atTop - GROUND_HALF_WIDTH) <= NET_CAP_HALF_WIDTH
+  ) {
+    if (live) ball.netSpark = { x: atTop, y: NET_TOP, side: 0, age: 0 };
+    nextY = 2 * NET_TOP - nextY;
+    vy = -vy;
+  } else if (
+    faceTime >= 0 &&
+    faceTime <= 1 &&
+    faceY >= NET_TOP + BALL_RADIUS &&
+    faceY <= BALL_TOUCHING_GROUND_Y_COORD
+  ) {
+    if (live) {
+      ball.netSpark = {
+        x: GROUND_HALF_WIDTH + side * NET_CAP_HALF_WIDTH,
+        y: faceY,
+        side,
+        age: 0,
+      };
+    }
+    nextX = 2 * (GROUND_HALF_WIDTH + side * NET_HALF_WIDTH) - nextX;
+    vx = -vx;
+  } else if (gap >= 0 && vy > du && gap <= vy - du) {
+    const contactY = v + (vy * gap) / (vy - du);
+    if (contactY >= 0 && contactY <= BALL_RADIUS) {
+      if (live) {
+        ball.netSpark = {
+          x: GROUND_HALF_WIDTH + side * NET_CAP_HALF_WIDTH,
+          y: NET_TOP,
+          side,
+          age: 0,
+        };
+      }
+      // Reflect the remaining displacement across the sloped shoulder.
+      const penetration = vy - du - gap;
+      nextX += side * penetration;
+      nextY -= penetration;
+      vx = side * vy;
+      vy = du;
     }
   }
   ball.xVelocity = vx;
@@ -1166,6 +1252,7 @@ function decideWhetherInputPowerHit(player, ball, theOtherPlayer, userInput) {
     for (let xDirection = 1; xDirection > -1; xDirection--) {
       for (let yDirection = -1; yDirection < 2; yDirection++) {
         const expectedLandingPointX = expectedLandingPointXWhenPowerHit(
+          player,
           xDirection,
           yDirection,
           ball
@@ -1187,6 +1274,7 @@ function decideWhetherInputPowerHit(player, ball, theOtherPlayer, userInput) {
     for (let xDirection = 1; xDirection > -1; xDirection--) {
       for (let yDirection = 1; yDirection > -2; yDirection--) {
         const expectedLandingPointX = expectedLandingPointXWhenPowerHit(
+          player,
           xDirection,
           yDirection,
           ball
@@ -1213,35 +1301,13 @@ function decideWhetherInputPowerHit(player, ball, theOtherPlayer, userInput) {
  * This function is called by {@link decideWhetherInputPowerHit},
  * and calculates the expected x coordinate of the landing point of the ball
  * when power hit
- * @param {PikaUserInput["xDirection"]} userInputXDirection
- * @param {PikaUserInput["yDirection"]} userInputYDirection
+ * @param {Player} player
+ * @param {number} horizontal
+ * @param {number} vertical
  * @param {Ball} ball
- * @return {number} x coord of expected landing point when power hit the ball
+ * @return {number} predicted landing point
  */
-function expectedLandingPointXWhenPowerHit(
-  userInputXDirection,
-  userInputYDirection,
-  ball
-) {
-  const copyBall = {
-    x: ball.x,
-    y: ball.y,
-    xVelocity: ball.xVelocity,
-    yVelocity: ball.yVelocity,
-  };
-  if (copyBall.x < GROUND_HALF_WIDTH) {
-    copyBall.xVelocity = (Math.abs(userInputXDirection) + 1) * 10;
-  } else {
-    copyBall.xVelocity = -(Math.abs(userInputXDirection) + 1) * 10;
-  }
-  copyBall.yVelocity = Math.abs(copyBall.yVelocity) * userInputYDirection * 2;
-
-  let loopCounter = 0;
-  while (true) {
-    loopCounter++;
-
-    if (advanceBall(copyBall) || loopCounter >= INFINITE_LOOP_LIMIT) {
-      return copyBall.x;
-    }
-  }
+function expectedLandingPointXWhenPowerHit(player, horizontal, vertical, ball) {
+  const velocity = spikeVelocity(player, ball, horizontal, vertical);
+  return predictLandingX(ball.x, ball.y, velocity.x, velocity.y);
 }

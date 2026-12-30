@@ -37,6 +37,7 @@ const pauseResumeManager = {
     // @ts-ignore
     if (precedence > this._precedence) {
       pikaVolley.paused = true;
+      pikaVolley.audio.reversal.setPaused(true);
       this._precedence = precedence;
     }
   },
@@ -49,6 +50,7 @@ const pauseResumeManager = {
     if (precedence === this._precedence) {
       for (const input of pikaVolley.keyboardArray) input.clearSkillPress();
       pikaVolley.paused = false;
+      pikaVolley.audio.reversal.setPaused(false);
       this._precedence = PauseResumePrecedence.notPaused;
     }
   },

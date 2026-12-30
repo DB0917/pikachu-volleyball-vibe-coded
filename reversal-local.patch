@@ -1,0 +1,631 @@
+diff --git a/DEVELOPMENT.zh-TW.md b/DEVELOPMENT.zh-TW.md
+index 7100431..4a7d815 100644
+--- a/DEVELOPMENT.zh-TW.md
++++ b/DEVELOPMENT.zh-TW.md
+@@ -77,7 +77,7 @@
+ 
+ ### 狙擊手（Sniper）
+ 
+-從「無」按三次 F（1P）或 ↓（2P）選取，也能按兩次 R 或 ↑。地面或空中按住 X（1P）或 Shift（2P）瞄準，放開時射擊。抽槍時播放一次 [sniper-draw.mp3](src/resources/assets/sounds/sniper-draw.mp3)。瞄準期間可以跑跳，準星持續跟著球移動。按住滿 0.3 秒後會響起就緒音，準星轉紅，技能欄顯示 FIRE，放開才會開火。提早放開會取消瞄準並保留技能。撲救或回合結束會取消尚未開火的動作。若瞄準中遇到對手時停，放開按鍵後會等到時間恢復才射擊。
++從「無」按三次 F（1P）或 ↓（2P）選取，也能按四次 R 或 ↑。地面或空中按住 X（1P）或 Shift（2P）瞄準，放開時射擊。抽槍時播放一次 [sniper-draw.mp3](src/resources/assets/sounds/sniper-draw.mp3)。瞄準期間可以跑跳，準星持續跟著球移動。按住滿 0.3 秒後會響起就緒音，準星轉紅，技能欄顯示 FIRE，放開才會開火。提早放開會取消瞄準並保留技能。撲救或回合結束會取消尚未開火的動作。若瞄準中遇到對手時停，放開按鍵後會等到時間恢復才射擊。
+ 
+ 球後方的紅線會從球心沿角色指向球的方向延伸至場邊，表示出球初始方向。開火時先鎖定方向並設定每個模擬步 36 像素的初速，再讓角色沿水平方向反向退後最多 12 像素，受半場邊界限制。若同時開火，球所在半場優先，另一方保留技能。
+ 
+@@ -98,3 +98,9 @@
+ ## 驗證
+ 
+ 用 Node.js 18 以上執行 `npm test`，檢查圖集、動作時序與落地特效。執行 `npm run build` 會重建 `dist/`。修改畫面後，在瀏覽器確認左右朝向、跳躍與撲球、得分慢動作及下一球發球。測試模式切換時，也要確認練習模式不計分。
++
++## 逆轉向量
++
++從「無」按兩次 R（1P）或 ↑（2P），按 X 或 Shift 施放。對戰需 2 勝或冷卻 10 秒，測試場及練習模式免充能。靜止球、被釣鉤拉住的球和時停期間不能施放。同時發動時停或逆轉時，球所在半場優先。
++
++演出約 1.72 秒，雙方、球、場景和冷卻暫停。箭頭沿當前速度放大，分六段轉過 180°，最後同時反轉兩個速度分量並重算落點。下一個物理步才會施加重力和碰撞。
+diff --git a/src/resources/js/cpu_skills.js b/src/resources/js/cpu_skills.js
+index 75cb534..970c29a 100644
+--- a/src/resources/js/cpu_skills.js
++++ b/src/resources/js/cpu_skills.js
+@@ -5,6 +5,18 @@ function onOwnHalf(player, x) {
+   return x >= 216 === player.isPlayer2;
+ }
+ 
++export function cpuWantsReversal(player, ball, predictLandingX) {
++  const { x, y, xVelocity, yVelocity } = ball;
++  const incoming = player.isPlayer2 ? xVelocity > 0 : xVelocity < 0;
++  return (
++    onOwnHalf(player, x) &&
++    incoming &&
++    yVelocity > 2 &&
++    y > 72 &&
++    !onOwnHalf(player, predictLandingX(x, y, -xVelocity, -yVelocity))
++  );
++}
++
+ export function cpuWantsTimeStop(player, ball) {
+   return (
+     onOwnHalf(player, ball.x) &&
+diff --git a/src/resources/js/main.js b/src/resources/js/main.js
+index 7c2d272..a33bd20 100644
+--- a/src/resources/js/main.js
++++ b/src/resources/js/main.js
+@@ -45,6 +45,7 @@ import { ASSETS_PATH } from './assets_path.js';
+ import { setUpUI } from './ui.js';
+ import { FrameClock } from './frame_clock.js';
+ import { FpsCounter } from './fps_counter.js';
++import { drawReversal } from './reversal_effect.js';
+ import { drawTimeStopWave } from './time_stop_wave.js';
+ 
+ // Reference for how to use Renderer.registerPlugin:
+@@ -154,6 +155,15 @@ function setup() {
+   ticker.add(() => {
+     if (!clock.advance(ticker.deltaMS, pikaVolley)) return;
+     renderer.render(stage);
++    const { reversal, ball } = pikaVolley.physics;
++    if (reversal) {
++      drawReversal(
++        renderer.view,
++        ball,
++        reversal,
++        clock.steps / pikaVolley.normalFPS
++      );
++    }
+     const stop = pikaVolley.physics.timeStop;
+     if (stop)
+       drawTimeStopWave(renderer.view, stop, clock.steps / pikaVolley.normalFPS);
+diff --git a/src/resources/js/physics.js b/src/resources/js/physics.js
+index 032c795..6760eff 100644
+--- a/src/resources/js/physics.js
++++ b/src/resources/js/physics.js
+@@ -29,11 +29,13 @@
+ 'use strict';
+ import { PlayerState } from './player_state.js';
+ import { rand } from './rand.js';
++import { REVERSAL_DURATION } from './skills.js';
+ import { BLAST_TIME, CAST_TIME, FishingCast } from './fishing_cast.js';
+ import {
+   chooseCpuSkill,
+   cpuFishingAim,
+   cpuWantsTimeStop,
++  cpuWantsReversal,
+   steerFrozenCpu,
+ } from './cpu_skills.js';
+ 
+@@ -85,6 +87,7 @@ export class PikaPhysics {
+     this.player1 = new Player(false, isPlayer1Computer);
+     this.player2 = new Player(true, isPlayer2Computer);
+     this.ball = new Ball(false);
++    this.reversal = null;
+     this.timeStop = null;
+     this.fishing = null;
+     this.fishingCue = null;
+@@ -110,6 +113,7 @@ export class PikaPhysics {
+ 
+   recallBall() {
+     if (this.soloSide === null) return;
++    this.reversal = null;
+     this.fishing = this.fishingCue = null;
+     this.ball.initializeForNewRound(this.soloSide === 1);
+     this.ball.rotation = this.ball.fineRotation = 0;
+@@ -118,25 +122,43 @@ export class PikaPhysics {
+     this.player2.isCollisionWithBallHappened = false;
+   }
+ 
+-  tryTimeStop(inputs) {
++  advanceReversal(seconds) {
++    const cast = this.reversal;
++    cast.elapsed += seconds;
++    if (cast.elapsed < REVERSAL_DURATION - 1e-9) return;
++    const ball = this.ball;
++    ball.xVelocity = -cast.vx;
++    ball.yVelocity = -cast.vy;
++    ball.previousX = ball.previousPreviousX = ball.x;
++    ball.previousY = ball.previousPreviousY = ball.y;
++    calculateExpectedLandingPointXFor(ball);
++    this.reversal = null;
++  }
++
++  tryFreezeSkill(inputs) {
+     // If both players press on the same tick, the side with the ball wins.
+     const first = this.ball.x < GROUND_HALF_WIDTH ? 0 : 1;
+     for (const side of [first, 1 - first]) {
+       if (this.soloSide !== null && side !== this.soloSide) continue;
+       const player = side === 0 ? this.player1 : this.player2;
++      const { skill } = player;
++      if (skill.remaining || player.gameEnded || !canControlPlayer(player))
++        continue;
++      if (skill.startReversal) {
++        if (this.fishing && this.fishing.hook) continue;
++        const pressed = player.isComputer
++          ? cpuWantsReversal(player, this.ball, predictLandingX)
++          : inputs[side].skillHit;
++        if (pressed) this.reversal = skill.startReversal(this.ball);
++        if (this.reversal) return;
++        continue;
++      }
++      if (!skill.startTimeStop) continue;
+       const pressed = player.isComputer
+         ? !(this.fishing && this.fishing.hook) &&
+           cpuWantsTimeStop(player, this.ball)
+         : inputs[side].skillHit;
+-      if (
+-        !player.skill.startTimeStop ||
+-        player.skill.remaining ||
+-        !pressed ||
+-        player.gameEnded ||
+-        !canControlPlayer(player)
+-      ) {
+-        continue;
+-      }
++      if (!pressed) continue;
+       this.timeStop = player.skill.startTimeStop(side, player);
+       if (this.timeStop) return;
+     }
+@@ -149,6 +171,10 @@ export class PikaPhysics {
+    * @return {boolean} Is ball touching ground?
+    */
+   runEngineForNextFrame(userInputArray, seconds = 1 / 25, allowSkills = true) {
++    if (this.reversal) {
++      this.advanceReversal(seconds);
++      return false;
++    }
+     this.updateSkillMode();
+     this.ball.powerHitThisFrame = false;
+     this.ball.sniperShot = null;
+@@ -161,7 +187,8 @@ export class PikaPhysics {
+       this.timeStop.remaining -= seconds;
+       if (this.timeStop.remaining < 1e-9) this.timeStop = null;
+     }
+-    if (!this.timeStop && allowSkills) this.tryTimeStop(userInputArray);
++    if (!this.timeStop && allowSkills) this.tryFreezeSkill(userInputArray);
++    if (this.reversal) return false;
+     if (this.timeStop) {
+       // Skip the entire world step. In particular, don't zero the incoming
+       // velocity: both an early return and a timeout need that momentum.
+@@ -328,7 +355,7 @@ class Player {
+     this.isComputer = isComputer; // 0xA4
+     this.character = null;
+     this.skillId = 'none';
+-    /** @type {{remaining?: number, requiredWins?: number, freeUse?: boolean, recordWin?: () => boolean, onPowerHit?: (ball: Ball) => void, onRoundStart?: Function, startDash?: Function, startTimeStop?: Function, updateSniper?: Function}} */
++    /** @type {{remaining?: number, requiredWins?: number, freeUse?: boolean, recordWin?: () => boolean, onPowerHit?: (ball: Ball) => void, onRoundStart?: Function, startDash?: Function, startTimeStop?: Function, startReversal?: Function, updateSniper?: Function}} */
+     this.skill = {};
+     const origin = isPlayer2 ? GROUND_HALF_WIDTH : 0;
+     this.bounds = {
+diff --git a/src/resources/js/pikavolley.js b/src/resources/js/pikavolley.js
+index d9a7404..b90b42d 100644
+--- a/src/resources/js/pikavolley.js
++++ b/src/resources/js/pikavolley.js
+@@ -140,6 +140,12 @@ export class PikachuVolleyball {
+     }
+     const game = this.view.game;
+     if (!game.visible) return;
++    if (this.physics.reversal) {
++      game.motion.draw(1);
++      game.ballMotion.draw(1);
++      game.scenery.draw(1);
++      return;
++    }
+     const freeze =
+       this.smash.flashing ||
+       this.state === this.afterEndOfRound ||
+@@ -167,6 +173,16 @@ export class PikachuVolleyball {
+     if (this.paused === true) {
+       return;
+     }
++    // Consume input edges during the cut-in without queuing a second cast.
++    if (this.physics.reversal) {
++      for (const keyboard of this.keyboardArray) keyboard.getInput();
++      this.physics.advanceReversal(1 / this.normalFPS);
++      if (!this.physics.reversal) {
++        this.view.game.drawPlayersAndBall(this.physics, true);
++        this.view.game.scenery.capture(true);
++      }
++      return;
++    }
+     if (this.view.game.visible && !this.gameEnded) {
+       const stop = this.physics.timeStop;
+       for (let side = 0; side < this.players.length; side++) {
+@@ -472,6 +488,11 @@ export class PikachuVolleyball {
+       1 / this.normalFPS,
+       !this.roundEnded && !this.gameEnded
+     );
++    if (this.physics.reversal) {
++      this.smash.reset();
++      this.view.game.drawSmash(this.smash, 0);
++      return;
++    }
+     const stop = this.physics.timeStop;
+     this.audio.timeStop.update(stop);
+     if (previousCast && !this.physics.fishing)
+@@ -655,6 +676,7 @@ export class PikachuVolleyball {
+    * Called if restart button clicked
+    */
+   restart() {
++    this.physics.reversal = null;
+     this.physics.fishing = null;
+     this.audio.sounds.fishingFuse.stop();
+     this.audio.timeStop.reset();
+diff --git a/src/resources/js/reversal_effect.js b/src/resources/js/reversal_effect.js
+new file mode 100644
+index 0000000..b78a3ec
+--- /dev/null
++++ b/src/resources/js/reversal_effect.js
+@@ -0,0 +1,163 @@
++import { REVERSAL_DURATION } from './skills.js';
++
++const stops = [0.53, 0.74, 0.93, 1.1, 1.25, 1.39];
++const tau = 2 * Math.PI;
++const clamp = (x) => Math.max(0, Math.min(1, x));
++const ease = (x) => 1 - Math.pow(1 - clamp(x), 3);
++
++export function reversalFrame(cast, fractionSeconds) {
++  const t = Math.min(REVERSAL_DURATION, cast.elapsed + fractionSeconds);
++  const base = Math.atan2(cast.vy, cast.vx);
++  let steps = 0,
++    kick = 0;
++  for (const start of stops) {
++    if (start > t) break;
++    steps += ease((t - start) / 0.076);
++    kick = (start === stops[5] ? 11 : 4) * Math.exp(-17 * (t - start));
++  }
++
++  return { t, base, steps, angle: base + (steps * Math.PI) / 6, kick };
++}
++
++// Render after Pixi. Keep the camera and every particle on the simulation
++// clock so pausing the match also holds a partially completed turn.
++export function drawReversal(canvas, ball, cast, fractionSeconds) {
++  const { t, base, steps, angle, kick } = reversalFrame(cast, fractionSeconds);
++  const ctx = canvas.getContext('2d');
++  const w = canvas.width,
++    h = canvas.height;
++  const x = (ball.x * w) / 432,
++    y = (ball.y * h) / 304;
++  const u = Math.min(w / 840, h / 574);
++  const intro = ease(t / 0.18);
++  const alpha = intro * (1 - clamp((t - 1.62) / 0.1));
++  const end = steps >= 5.999;
++  const color = end ? '#ffba35' : '#41efff';
++  const shake = window.matchMedia('(prefers-reduced-motion: reduce)').matches
++    ? 0
++    : kick * u;
++  // Pan the frozen court with the arrow so a wall shot still has room to turn.
++  const margin = 205 * u;
++  const dx = Math.round(
++    (Math.max(margin, Math.min(w - margin, x)) - x) * alpha +
++      shake * Math.cos(183 * t)
++  );
++  const dy = Math.round(
++    (Math.max(margin, Math.min(h - margin, y)) - y) * alpha +
++      shake * 0.75 * Math.sin(149 * t)
++  );
++  ctx.save();
++  ctx.setTransform(1, 0, 0, 1, 0, 0);
++  if (dx || dy) {
++    ctx.drawImage(canvas, dx, dy);
++    ctx.fillStyle = '#070920';
++    ctx.fillRect(dx > 0 ? 0 : w, 0, dx, h);
++    ctx.fillRect(0, dy > 0 ? 0 : h, w, dy);
++  }
++  ctx.translate(x + dx, y + dy);
++  ctx.scale(u, u);
++  const shade = ctx.createRadialGradient(0, 0, 30, 0, 0, 208);
++  shade.addColorStop(0, '#02061a00');
++  shade.addColorStop(0.16, '#02061acb');
++  shade.addColorStop(1, '#02061aed');
++  ctx.globalAlpha = alpha;
++  ctx.fillStyle = shade;
++  ctx.fillRect((-2 * w) / u, (-2 * h) / u, (4 * w) / u, (4 * h) / u);
++  const arc = (r, a, b, width, c) => {
++    ctx.beginPath();
++    ctx.arc(0, 0, r, a, b);
++    ctx.lineWidth = width;
++    ctx.strokeStyle = c;
++    ctx.stroke();
++  };
++  ctx.globalCompositeOperation = 'lighter';
++  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, 280);
++  glow.addColorStop(0, color + '55');
++  glow.addColorStop(1, color + '00');
++  ctx.fillStyle = glow;
++  ctx.fillRect(-280, -280, 560, 560);
++  ctx.save();
++  for (let i = 0; i < 112; i++) {
++    ctx.rotate(2.4);
++    ctx.fillStyle = i % 4 ? color + '52' : '#ffffff94';
++    const r = 235 + ((i * 137 - 350 * t + 2000) % 335);
++    ctx.fillRect(r, 0, i % 5 ? 27 : 148, i % 6 ? 0.8 : 2);
++  }
++  ctx.restore();
++  if (end) {
++    const p = ease((t - 1.46) / 0.26);
++    ctx.globalAlpha = alpha * (1 - p);
++    arc(48 + p * 285, 0, tau, 10 - 9 * p, '#fff9d7');
++    ctx.save();
++    for (let i = 0; i < 70; i++) {
++      ctx.rotate(2.4);
++      ctx.fillStyle = i % 2 ? color : '#fff';
++      ctx.fillRect(
++        33 + p * (100 + ((i * 93) % 310)),
++        0,
++        7 + (i % 26),
++        1 + (i % 3)
++      );
++    }
++    ctx.restore();
++    ctx.globalAlpha = alpha;
++  }
++  ctx.globalAlpha = alpha;
++  const grow = ease((t - 0.21) / 0.32);
++  ctx.save();
++  const zoom = 0.58 + 0.42 * grow;
++  ctx.scale(zoom, zoom);
++  arc(169, 0, tau, 1, color + '88');
++  arc(150, 0, tau, 1, color + '44');
++  arc(169, base, angle, 5, color);
++  ctx.save();
++  ctx.rotate(base);
++  for (let i = 0; i < 120; i++) {
++    ctx.fillStyle = i % 10 ? color + '99' : '#ffffff';
++    ctx.fillRect(174, -1, i % 10 ? 4 : 14, i % 10 ? 1 : 3);
++    if (i % 10 === 0 && i <= 60) {
++      ctx.fillStyle = i <= steps * 10 ? color : '#657795';
++      ctx.fillRect(165, -4, 8, 8);
++    }
++    ctx.rotate(tau / 120);
++  }
++  ctx.restore();
++  const arrow = (a, c, opacity) => {
++    ctx.save();
++    ctx.rotate(a);
++    ctx.globalAlpha *= opacity;
++    ctx.fillStyle = c;
++    ctx.shadowColor = c;
++    ctx.shadowBlur = opacity === 1 ? 16 * u : 0;
++    ctx.beginPath();
++    ctx.moveTo(39, -8);
++    ctx.lineTo(105, -8);
++    ctx.lineTo(94, -34);
++    ctx.lineTo(161, 0);
++    ctx.lineTo(94, 34);
++    ctx.lineTo(105, 8);
++    ctx.lineTo(39, 8);
++    ctx.closePath();
++    ctx.fill();
++    if (opacity === 1) {
++      ctx.shadowBlur = 0;
++      ctx.fillStyle = '#fff';
++      ctx.beginPath();
++      ctx.moveTo(41, -3);
++      ctx.lineTo(118, -3);
++      ctx.lineTo(111, -18);
++      ctx.lineTo(149, 0);
++      ctx.lineTo(111, 18);
++      ctx.lineTo(118, 3);
++      ctx.lineTo(41, 3);
++      ctx.fill();
++    }
++    ctx.restore();
++  };
++  for (let i = 0; i < steps; i++)
++    arrow(base + (i * Math.PI) / 6, color, 0.05 + 0.12 * (i / 6));
++  arrow(angle, color, 1);
++  ctx.restore();
++
++  ctx.restore();
++}
+diff --git a/src/resources/js/selection_view.js b/src/resources/js/selection_view.js
+index f4dda58..b7316c2 100644
+--- a/src/resources/js/selection_view.js
++++ b/src/resources/js/selection_view.js
+@@ -238,6 +238,18 @@ const ICONS = {
+     ' roYwwwYo  ',
+     '   oYYo    ',
+   ],
++  reversal: [
++    '       c   ',
++    '       wc  ',
++    ' cccccwwwc ',
++    'c      wc  ',
++    'c      c  Y',
++    'c  Y      Y',
++    '  Yw      Y',
++    ' YwwwYYYYY ',
++    '  Yw       ',
++    '   Y       ',
++  ],
+   dash: [
+     '   c   c   ',
+     '   wc  wc  ',
+diff --git a/src/resources/js/skills.js b/src/resources/js/skills.js
+index 2d96702..1c2d104 100644
+--- a/src/resources/js/skills.js
++++ b/src/resources/js/skills.js
+@@ -5,6 +5,9 @@ export const SKILL_KEYS = [
+ 
+ export const RED_SPIKE_SPEED = 1.5;
+ const RED_SPIKE_WINS = 2;
++const REVERSAL_WINS = 2;
++const REVERSAL_SECONDS = 10;
++export const REVERSAL_DURATION = 1.72;
+ const DASH_WINS = 1;
+ const TIME_STOP_DURATION = 5;
+ const TIME_STOP_WINS = 3;
+@@ -78,6 +81,15 @@ class RedSpike extends CooldownSkill {
+   }
+ }
+ 
++class Reversal extends CooldownSkill {
++  startReversal(ball) {
++    const { xVelocity: vx, yVelocity: vy } = ball;
++    if (this.remaining || (!vx && !vy)) return null;
++    this.spend();
++    return { vx, vy, elapsed: 0 };
++  }
++}
++
+ class TimeStop extends CooldownSkill {
+   startTimeStop(side, player) {
+     if (this.remaining > 0) return null;
+@@ -263,6 +275,14 @@ export const SKILLS = [
+     cooldownSeconds: FISHING_SECONDS,
+     create: () => new FishingTnt(FISHING_WINS, FISHING_SECONDS),
+   },
++  {
++    id: 'reversal',
++    name: { zh: '逆轉向量', en: 'Reversal', ko: '벡터 반전' },
++    trigger: { zh: '按', en: 'Press', ko: '키' },
++    requiredWins: REVERSAL_WINS,
++    cooldownSeconds: REVERSAL_SECONDS,
++    create: () => new Reversal(REVERSAL_WINS, REVERSAL_SECONDS),
++  },
+   {
+     id: 'dash',
+     name: { zh: '疾風衝刺', en: 'Dash', ko: '질풍 대시' },
+diff --git a/test/reversal.test.mjs b/test/reversal.test.mjs
+new file mode 100644
+index 0000000..2a52b98
+--- /dev/null
++++ b/test/reversal.test.mjs
+@@ -0,0 +1,101 @@
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { PikaPhysics, PikaUserInput } from '../src/resources/js/physics.js';
++import { SKILLS, REVERSAL_DURATION } from '../src/resources/js/skills.js';
++import { reversalFrame } from '../src/resources/js/reversal_effect.js';
++
++function setup() {
++  const game = new PikaPhysics(false, false);
++  const inputs = [new PikaUserInput(), new PikaUserInput()];
++  for (const player of [game.player1, game.player2]) {
++    player.skill = SKILLS.find((s) => s.id === 'reversal').create();
++    player.skill.recordWin();
++    player.skill.recordWin();
++  }
++  Object.assign(game.ball, { x: 310, y: 90, xVelocity: 12.5, yVelocity: -8 });
++  inputs[0].skillHit = 1;
++  return {
++    game,
++    inputs,
++    step: (fps = 25) => game.runEngineForNextFrame(inputs, 1 / fps),
++  };
++}
++
++test('reversal holds the court and preserves speed through the release tick', () => {
++  for (const fps of [20, 25, 30, 60]) {
++    const { game, inputs, step } = setup();
++    const { ball, player2 } = game;
++    inputs[1].xDirection = 1;
++    const x = player2.x;
++    step(fps);
++    assert.ok(game.reversal);
++    const frames = Math.ceil(REVERSAL_DURATION * fps);
++    for (let i = 0; i < frames; i++) {
++      assert.deepEqual(
++        [ball.x, ball.y, ball.xVelocity, ball.yVelocity, player2.x],
++        [310, 90, 12.5, -8, x]
++      );
++      step(fps);
++    }
++    assert.equal(game.reversal, null);
++    assert.deepEqual(
++      [ball.x, ball.y, ball.xVelocity, ball.yVelocity],
++      [310, 90, -12.5, 8]
++    );
++    assert.equal(game.player1.skill.remaining, 2);
++    step(fps);
++    assert.ok(ball.x < 310);
++  }
++});
++
++test('nearest half wins, recall cancels a pending cast', () => {
++  const { game, inputs, step } = setup();
++  inputs[1].skillHit = 1;
++  step();
++  assert.equal(game.player1.skill.remaining, 0);
++  assert.equal(game.player2.skill.remaining, 2);
++  game.soloSide = 1;
++  game.recallBall();
++  assert.equal(game.reversal, null);
++  assert.equal(game.ball.yVelocity, 1);
++});
++
++test('no charge is spent on zero velocity or during time stop', () => {
++  const { game, step } = setup();
++  game.ball.xVelocity = game.ball.yVelocity = 0;
++  step();
++  assert.equal(game.reversal, null);
++  game.timeStop = { side: 1, remaining: 3 };
++  step();
++  assert.equal(game.reversal, null);
++  assert.equal(game.player1.skill.remaining, 0);
++});
++
++test('arrow rests at each of six detents, ending opposite the velocity', () => {
++  for (const [i, t] of [0, 0.64, 0.83, 1.02, 1.2, 1.34, 1.56].entries()) {
++    const { angle, base, steps } = reversalFrame(
++      { vx: -5, vy: 7, elapsed: t },
++      0
++    );
++    assert.equal(steps, i);
++    assert.ok(Math.abs(angle - base - (i * Math.PI) / 6) < 1e-9);
++  }
++});
++
++test('CPU reverses an incoming ball on its own half for either side', () => {
++  for (const side of [0, 1]) {
++    const { game, inputs, step } = setup();
++    const cpu = side ? game.player2 : game.player1;
++    cpu.isComputer = true;
++    inputs[0].skillHit = 0;
++    Object.assign(game.ball, {
++      x: side ? 285 : 147,
++      y: 114,
++      xVelocity: side ? 8 : -8,
++      yVelocity: 8,
++    });
++    step();
++    assert.ok(game.reversal);
++    assert.equal(cpu.skill.remaining, 2);
++  }
++});
+diff --git a/test/selection.test.mjs b/test/selection.test.mjs
+index 7bbdebf..d6bc467 100644
+--- a/test/selection.test.mjs
++++ b/test/selection.test.mjs
+@@ -84,6 +84,7 @@ test('four skins cycle independently of the signed skill reel and apply to the m
+   tap({ xDirection: -1 });
+   for (const id of [
+     'dash',
++    'reversal',
+     'fishing-tnt',
+     'sniper',
+     'time-stop',
+@@ -95,7 +96,7 @@ test('four skins cycle independently of the signed skill reel and apply to the m
+     assert.equal(pick.skill.id, id);
+     assert.equal(pick.character.id, 'frost');
+   }
+-  assert.equal(pick.skillTurn, -7);
++  assert.equal(pick.skillTurn, -8);
+   assert.equal(pick.skillAt(pick.skillTurn + 1).id, 'none');
+   const player = new PikaPhysics(false, false).player1;
+   pick.apply(player);
+diff --git a/test/skills.test.mjs b/test/skills.test.mjs
+index 1c069ce..16cd712 100644
+--- a/test/skills.test.mjs
++++ b/test/skills.test.mjs
+@@ -89,6 +89,7 @@ test('cooldown crosses serves, blocks only the skill and ends after two wins', (
+ test('match wins accumulate through losses and each use needs a new charge', () => {
+   const game = new PikaPhysics(false, false);
+   const thresholds = {
++    reversal: 2,
+     dash: 1,
+     'red-spike': 2,
+     sniper: 2,
+@@ -136,6 +137,7 @@ test('both practice modes allow repeated use without spending match wins', () =>
+ test('time cooldown starts ready and recharges by seconds for player and CPU', () => {
+   const game = new PikaPhysics(false, true);
+   const durations = {
++    reversal: 10,
+     dash: 5,
+     'red-spike': 10,
+     sniper: 10,

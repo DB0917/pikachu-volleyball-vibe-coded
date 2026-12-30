@@ -24,6 +24,12 @@ import { characterTexture } from './character_texture.js';
 /** @typedef {import('./physics.js').PikaPhysics} PikaPhysics */
 
 const TEXTURES = ASSETS_PATH.TEXTURES;
+const NET_SPARK_PARTICLES = [
+  { vx: 2.8, vy: -2.5, size: 2, color: 0xffdf79 },
+  { vx: 3.4, vy: -0.8, size: 1, color: 0xffa634 },
+  { vx: 1.7, vy: 0.9, size: 2, color: 0xffad46 },
+  { vx: 0.9, vy: -3.2, size: 1, color: 0xfff3be },
+];
 
 /** @constant @type {number} number of clouds to be rendered */
 const NUM_OF_CLOUDS = 10;
@@ -417,6 +423,14 @@ export class GameView {
     this.flash = new Sprite(effect);
     this.sparks = new Sprite(effect);
     this.flash.visible = this.sparks.visible = false;
+    this.netSparks = new Container();
+    for (const { size, color } of NET_SPARK_PARTICLES) {
+      const pixel = new Sprite(Texture.WHITE);
+      pixel.width = pixel.height = size;
+      pixel.tint = color;
+      this.netSparks.addChild(pixel);
+    }
+    this.netSparks.visible = false;
     this.skills = new SkillView(resources);
 
     // container which include whole display objects
@@ -438,6 +452,7 @@ export class GameView {
     this.container.addChild(this.ballHyper);
     this.container.addChild(this.ball);
     this.container.addChild(this.punch);
+    this.container.addChild(this.netSparks);
     this.container.addChild(this.scoreBoards[0]);
     this.container.addChild(this.scoreBoards[1]);
     this.recallHint = testCourtLabel(true);
@@ -529,6 +544,7 @@ export class GameView {
 
   // Recall snaps the ball and its shadow without disturbing a dash or jump.
   drawBall(ball, snap) {
+    if (snap) this.drawNetSpark(null, 0);
     this.ball.x = ball.x;
     this.ball.y = ball.y;
     this.shadows.forBall.x = ball.x;
@@ -560,6 +576,20 @@ export class GameView {
       this.ballTrail.visible = false;
     }
     this.ballMotion.capture(snap);
+  }
+
+  drawNetSpark(spark, fraction) {
+    this.netSparks.visible = Boolean(spark);
+    if (!spark) return;
+
+    const age = spark.age + fraction;
+    this.netSparks.alpha = Math.min(1, (5 - age) / 3);
+    NET_SPARK_PARTICLES.forEach(({ vx, vy }, i) => {
+      const pixel = this.netSparks.children[i];
+      const direction = spark.side || (i % 2 === 0 ? -1 : 1);
+      pixel.x = Math.round(spark.x + direction * vx * (age + 0.5));
+      pixel.y = Math.round(spark.y + (spark.side ? vy : -Math.abs(vy)) * age);
+    });
   }
 
   /** @param {import('./smash.js').SmashImpact} impact

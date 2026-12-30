@@ -16,8 +16,9 @@ function meter(ctx, side, skill, aimCharge) {
   const ready = remaining === 0;
   const aiming = aimCharge !== null;
   const key = SKILL_KEYS[side].label;
-  const keyWidth = side ? 43 : 19;
-  const width = keyWidth + 58;
+  const stacked = skill.capacity && !skill.freeUse;
+  const keyWidth = side ? 47 : 19;
+  const width = keyWidth + (stacked ? 74 : 58);
   const x = (side ? 324 : 108) - Math.floor(width / 2);
   const y = 282;
   ctx.fillStyle = '#140d27';
@@ -33,6 +34,30 @@ function meter(ctx, side, skill, aimCharge) {
   ctx.fillStyle = '#fff';
   ctx.fillText(key, x + 2 + Math.floor(keyWidth / 2), y + 9);
   ctx.fillStyle = aiming ? '#8dffff' : ready ? '#ffeb27' : '#ff9980';
+  if (stacked) {
+    const { charges, capacity, secondsLeft } = skill;
+    const timer =
+      timeBased && secondsLeft
+        ? ' ' + (Math.ceil(secondsLeft * 10) / 10).toFixed(1) + 's'
+        : '';
+    ctx.fillText(`${charges}/${capacity}${timer}`, x + keyWidth + 38, y + 9);
+    const segment = Math.floor((width - 2) / capacity);
+    for (let i = 0; i < capacity; i++) {
+      const left = x + 2 + i * segment;
+      ctx.fillStyle = i < charges ? '#ffdd31' : '#503859';
+      ctx.fillRect(left, y + 16, segment - 2, 2);
+      if (i === charges && timeBased) {
+        ctx.fillStyle = '#ff8334';
+        ctx.fillRect(
+          left,
+          y + 16,
+          Math.floor((segment - 2) * (1 - secondsLeft / cooldownSeconds)),
+          2
+        );
+      }
+    }
+    return;
+  }
   ctx.fillText(
     aiming
       ? aimCharge >= 1
@@ -99,13 +124,18 @@ export class SkillView {
     let dirty = hasEffect || this.hadEffect;
     this.hadEffect = hasEffect;
     for (let i = 0; i < 2; i++) {
-      const { remaining, requiredWins, timeBased, cooldownSeconds } =
-        players[i].skill;
-      const value = timeBased
-        ? `${Math.ceil(remaining * 10)}/${cooldownSeconds}s`
-        : requiredWins
-        ? `${remaining}/${requiredWins}W`
-        : '';
+      const skill = players[i].skill;
+      const { remaining, requiredWins, timeBased, cooldownSeconds } = skill;
+      const value =
+        skill.capacity && !skill.freeUse
+          ? `${skill.charges}/${skill.capacity}:${
+              timeBased ? Math.ceil(skill.secondsLeft * 10) : 'W'
+            }`
+          : timeBased
+          ? `${Math.ceil(remaining * 10)}/${cooldownSeconds}s`
+          : requiredWins
+          ? `${remaining}/${requiredWins}W`
+          : '';
       if (value !== this.progress[i]) dirty = true;
       this.progress[i] = value;
     }
