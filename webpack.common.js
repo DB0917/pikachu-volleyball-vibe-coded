@@ -1,4 +1,5 @@
 const path = require('path');
+const { EnvironmentPlugin } = require('webpack');
 const { CleanWebpackPlugin } = require('clean-webpack-plugin');
 const CopyPlugin = require('copy-webpack-plugin');
 const HtmlWebpackPlugin = require('html-webpack-plugin');
@@ -23,6 +24,7 @@ module.exports = {
     },
   },
   plugins: [
+    new EnvironmentPlugin({ PV_SAVE_URL: '' }),
     new CleanWebpackPlugin(),
     new CopyPlugin({
       patterns: [

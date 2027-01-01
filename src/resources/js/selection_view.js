@@ -78,15 +78,15 @@ function box(ctx, x, y, w, h, edge, fill) {
   ctx.fillRect(x + 4, y + 4, w - 8, h - 8);
 }
 
-function label(ctx, text, x, y, size, color = 'white') {
+function label(ctx, text, x, y, size, color = 'white', maxWidth) {
   ctx.font =
     'bold ' + size + 'px "Microsoft JhengHei", "Malgun Gothic", sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = INK;
-  ctx.fillText(text, x + 1, y + 1);
+  ctx.fillText(text, x + 1, y + 1, maxWidth);
   ctx.fillStyle = color;
-  ctx.fillText(text, x, y);
+  ctx.fillText(text, x, y, maxWidth);
 }
 
 export function testCourtLabel(recall = false) {
@@ -430,11 +430,13 @@ export class SelectionView {
     const name = choice.character.name;
     label(
       ctx,
-      choice.ready ? 'READY!' : name[this.lang] || name.en,
+      (choice.profile && choice.profile.name) ||
+        (choice.ready ? 'READY!' : name[this.lang] || name.en),
       x + 16,
       plate + 1,
       13,
-      choice.ready ? '#63ffb5' : 'white'
+      choice.ready ? '#63ffb5' : 'white',
+      76
     );
     this.roster(choice, x, side ? 229 : 9, side);
     this.wheel(choice, x, side ? 40 : 237, side, tick);

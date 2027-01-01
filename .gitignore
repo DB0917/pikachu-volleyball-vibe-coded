@@ -4,3 +4,8 @@ analytics.html
 .firebase/
 .firebaserc
 firebase.json
+server/data/
+.wrangler/
+.dev.vars*
+.env
+.env.*

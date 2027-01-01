@@ -4,6 +4,7 @@
 'use strict';
 
 import { localStorageWrapper } from './utils/local_storage_wrapper.js';
+import { setupProfiles } from './profile_dialog.js';
 
 /** @typedef {import('./pikavolley.js').PikachuVolleyball} PikachuVolleyball */
 /** @typedef {{graphic?: string, bgm?: string, sfx?: string, speed?: string, fps?: string, winningScore?: string, skillCooldown?: 'time'|'wins'}} Options */
@@ -255,6 +256,13 @@ export function setUpUI(pikaVolley, fpsCounter) {
  * @param {(options: Options) => void} applyAndSaveOptions
  */
 function setUpBtns(pikaVolley, applyAndSaveOptions) {
+  setupProfiles(
+    pikaVolley,
+    () =>
+      pauseResumeManager.pause(pikaVolley, PauseResumePrecedence.messageBox),
+    () =>
+      pauseResumeManager.resume(pikaVolley, PauseResumePrecedence.messageBox)
+  );
   for (const skillCooldown of ['time', 'wins']) {
     document
       .getElementById(`skill-cooldown-${skillCooldown}-btn`)

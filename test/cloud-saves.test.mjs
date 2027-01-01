@@ -1,0 +1,189 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { webcrypto } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { createProfile, Profiles } from '../src/resources/js/profiles.js';
+import {
+  checkServer,
+  displayId,
+  downloadSave,
+  newSaveId,
+  serverOrigin,
+  uploadSave,
+} from '../src/resources/js/cloud_saves.js';
+
+if (!globalThis.crypto) globalThis.crypto = webcrypto;
+const config = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
+const migration = readFileSync('server/migrations/0001_saves.sql', 'utf8');
+
+async function startApi(t, dir, migrate = true) {
+  const api = new Miniflare(
+    convertV4MiniflareOptions({
+      workers: [
+        {
+          name: config.name,
+          modules: true,
+          scriptPath: config.main,
+          compatibilityDate: config.compatibility_date,
+          d1Databases: { DB: config.d1_databases[0].database_name },
+          bindings: config.vars,
+          ratelimits: Object.fromEntries(
+            config.ratelimits.map(({ name, ...options }) => [name, options])
+          ),
+        },
+      ],
+      cf: false,
+      resourcePersistencePath: dir,
+      host: '127.0.0.1',
+      port: 0,
+    })
+  );
+  let closed = false;
+  const close = async () => {
+    if (!closed) await api.dispose();
+    closed = true;
+  };
+  t.after(close);
+  const db = await api.getD1Database('DB');
+  if (migrate) await db.prepare(migration.trim()).run();
+  return { origin: (await api.ready).origin, close, db };
+}
+
+test('health check requires a migrated D1 binding', async (t) => {
+  const { origin } = await startApi(t, undefined, false);
+  assert.equal((await fetch(origin + '/health')).status, 503);
+});
+
+test('accepts Workers origins and local development only for plaintext HTTP', () => {
+  assert.equal(
+    serverOrigin('https://pv-saves.example.workers.dev/'),
+    'https://pv-saves.example.workers.dev'
+  );
+  assert.equal(serverOrigin('http://localhost:3000'), 'http://localhost:3000');
+  for (const value of [
+    'http://example.org',
+    'https://example.org/game',
+    'https://user:pw@example.org',
+    'file:///save',
+  ]) {
+    assert.throws(() => serverOrigin(value), /address/);
+  }
+});
+
+test('cloud links are scoped to their local profile and excluded from portable profile data', () => {
+  let raw = null;
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: {
+      getItem: () => raw,
+      setItem: (_, v) => {
+        raw = v;
+      },
+    },
+  });
+  const first = createProfile('甲');
+  const second = createProfile('乙');
+  raw = JSON.stringify({ list: [first, second], seats: [first.id, second.id] });
+  const profiles = new Profiles();
+  profiles.load();
+  const link = {
+    origin: 'https://example.org',
+    id: newSaveId(),
+    revision: 1,
+    savedAt: Date.now(),
+  };
+  profiles.linkBackup(first, link);
+  profiles.load();
+  assert.deepEqual(profiles.links[first.id], link);
+  assert.equal(profiles.links[second.id], undefined);
+  assert.deepEqual(profiles.active(0), first);
+  profiles.assign(0, null);
+  profiles.assign(1, first);
+  assert.deepEqual(profiles.links[first.id], link);
+  profiles.remove(1);
+  profiles.load();
+  assert.deepEqual(profiles.links, {});
+});
+
+test('cross-origin preflight, authentication, data size and storage routes', async (t) => {
+  const { origin } = await startApi(t);
+  assert.equal(await checkServer(origin), origin);
+  const url = origin + '/v1/saves/' + newSaveId();
+  const pages = 'https://db0917.github.io';
+  const preflight = await fetch(url, {
+    method: 'OPTIONS',
+    headers: {
+      Origin: pages,
+      'Access-Control-Request-Method': 'PUT',
+      'Access-Control-Request-Headers': 'content-type,authorization',
+    },
+  });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), pages);
+  assert.equal(
+    (await fetch(url, { headers: { Origin: 'https://example.org' } })).status,
+    403
+  );
+  assert.equal((await fetch(url)).status, 401);
+  assert.equal((await fetch(origin + '/data/saves.sqlite')).status, 404);
+  for (const code of ['plaintext', 'PV1-' + 'A'.repeat(66000)]) {
+    const response = await fetch(url, {
+      method: 'PUT',
+      headers: {
+        Authorization: 'Bearer ' + '1'.repeat(64),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ code, revision: 0 }),
+    });
+    assert.equal(response.status, 400);
+  }
+});
+
+test('D1 persists encrypted PV1 across restarts and rejects stale and unauthorized writes', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pv-saves-'));
+  const first = await startApi(t, dir);
+  const id = newSaveId();
+  const password = 'test password 一';
+  const profile = createProfile('cloud-player');
+  profile.progress.custom = { games: 42 };
+  const link = await uploadSave(first.origin, id, password, profile, 0);
+  assert.equal(link.revision, 1);
+  const row = await first.db
+    .prepare('SELECT code FROM saves WHERE id = ?')
+    .bind(id)
+    .first();
+  assert.ok(row.code.startsWith('PV1-'));
+  assert.ok(!row.code.includes(profile.name));
+  assert.ok(!row.code.includes(password));
+  await first.close();
+  const { origin, close } = await startApi(t, dir, false);
+  try {
+    const loaded = await downloadSave(origin, displayId(id), password);
+    assert.deepEqual(loaded.profile, profile);
+    await assert.rejects(
+      downloadSave(origin, id, 'wrong password'),
+      /credentials/
+    );
+    await assert.rejects(
+      uploadSave(origin, id, 'wrong password', profile, 1),
+      /credentials/
+    );
+    const attempts = await Promise.allSettled(
+      ['dash', 'sniper'].map((skill) =>
+        uploadSave(origin, id, password, { ...profile, skill }, 1)
+      )
+    );
+    const winner = attempts.findIndex((item) => item.status === 'fulfilled');
+    assert.ok(winner >= 0);
+    assert.match(attempts[1 - winner].reason.message, /conflict/);
+    const latest = await downloadSave(origin, id, password);
+    assert.equal(latest.link.revision, 2);
+    assert.equal(latest.profile.skill, ['dash', 'sniper'][winner]);
+  } finally {
+    await close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

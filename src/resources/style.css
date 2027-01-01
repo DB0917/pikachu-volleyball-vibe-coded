@@ -557,3 +557,284 @@ input.toggle-switch:checked + label::before {
   left: var(--toggle-ball-left);
   content: '\263E';
 }
+
+#profiles {
+  box-sizing: border-box;
+  width: min(540px, 94vw);
+  max-height: 92dvh;
+  padding: 18px;
+  background: #111935;
+  color: #f7f9ff;
+  border: 3px solid #98b6ee;
+  box-shadow: 5px 5px #050a1d;
+  font: 16px/1.5 system-ui, sans-serif;
+  color-scheme: dark;
+}
+#profiles::backdrop {
+  background: #070b22bb;
+}
+#profiles header,
+.profile-seats,
+.profile-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+#profile-title {
+  color: #ffda53;
+  font-size: 22px;
+}
+#profiles fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+}
+#profiles p {
+  color: #c6d5ee;
+  font-size: 14px;
+  margin: 10px 0 16px;
+}
+#profiles button,
+#profiles input,
+#profiles select,
+#profiles textarea {
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 7px;
+  color: inherit;
+  font: inherit;
+  background: #070e24;
+  border: 2px solid #506599;
+}
+#profiles button {
+  cursor: pointer;
+  background: #243560;
+  font-weight: bold;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#profiles button:hover:enabled,
+#profiles button:focus-visible {
+  border-color: white;
+}
+#profiles button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#profiles [aria-pressed='true'],
+#profiles [type='submit'] {
+  background: #ffda53;
+  border-color: #fff3ba;
+  color: #101632;
+}
+#profiles .profile-seats button,
+#profiles .profile-actions button {
+  flex: 1;
+}
+#profiles .profile-seats button:first-child {
+  border-bottom: 4px solid #ff805e;
+}
+#profiles .profile-seats button:last-child {
+  border-bottom: 4px solid #4cceff;
+}
+#profiles .cloud-actions {
+  margin-top: 6px;
+}
+#profiles .cloud-actions button[aria-pressed='false'] {
+  color: #a2edff;
+  border-color: #3f86b5;
+  background: #123454;
+}
+#profiles .cloud-actions button:enabled:hover {
+  border-color: white;
+}
+#backup-time:not([hidden]) {
+  display: block;
+  margin-top: 6px;
+  color: #b8d6ff;
+}
+#profiles .server-address {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+#profiles .server-address input {
+  margin: 0;
+}
+#profiles #test-server {
+  flex-shrink: 0;
+}
+#profiles #profile-intro[hidden] ~ fieldset {
+  margin-top: 10px;
+}
+#profiles #profile-intro[hidden] ~ fieldset form label:not([hidden]) {
+  margin-top: 6px;
+}
+#profiles #profile-intro[hidden] ~ fieldset form input,
+#profiles #profile-intro[hidden] ~ fieldset form p {
+  margin-bottom: 4px;
+}
+#profiles [name='slot'] {
+  font-family: monospace;
+}
+#profiles label:not([hidden]),
+#profiles output:not(:empty) {
+  display: block;
+  margin-top: 12px;
+  font-size: 14px;
+  color: #b8d6ff;
+}
+#profiles input,
+#profiles textarea,
+#profiles select,
+#profiles [type='submit'] {
+  display: block;
+  width: 100%;
+  margin: 4px 0 10px;
+  font-size: 16px;
+}
+#profiles input,
+#profiles textarea,
+#profiles select {
+  color: #fff;
+}
+#profiles textarea {
+  font-family: monospace;
+  resize: vertical;
+}
+#profiles output:not(:empty) {
+  color: #ffdb85;
+  margin-top: 6px;
+}
+#profiles #profile-match-note {
+  color: #ffdb85;
+}
+.stats-tabs {
+  display: flex;
+  margin-top: 16px;
+  border-top: 2px solid #506599;
+  padding-top: 12px;
+}
+#profiles .stats-tabs button {
+  flex: 1;
+  border: 0;
+  border-bottom: 3px solid #506599;
+  color: #b8d6ff;
+  background: transparent;
+  font-size: 15px;
+}
+#profiles .stats-tabs button[aria-pressed='true'] {
+  border-color: #ffda53;
+  color: #ffda53;
+  background: #1d294f;
+}
+#profiles .stats-tabs button:hover {
+  color: white;
+}
+.stats-panel {
+  margin-top: 12px;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.career-summary {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 3px;
+  margin-bottom: 12px;
+  text-align: center;
+  color: #c6d5ee;
+}
+.career-summary div {
+  background: #1d294f;
+  padding: 6px 2px;
+}
+.career-summary strong {
+  display: block;
+  color: white;
+  font-size: 20px;
+}
+.career-summary div:first-child strong {
+  color: #ffda53;
+}
+.stats-panel table {
+  border-collapse: collapse;
+  width: 100%;
+  text-align: right;
+}
+.stats-panel th,
+.stats-panel td {
+  padding: 5px 7px;
+  border-bottom: 1px solid #344675;
+}
+.stats-panel th {
+  color: #b8d6ff;
+  background: #080f27;
+}
+.stats-panel :is(th, td):first-child {
+  text-align: left;
+}
+#profiles .stats-panel p {
+  margin-bottom: 0;
+  font-size: 13px;
+}
+.match-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-y: auto;
+  max-height: min(340px, 43vh);
+}
+.match-list li {
+  --result: #60ebc0;
+  border-left: 3px solid var(--result);
+  background: #1b274b;
+  margin-bottom: 5px;
+  padding: 7px 9px;
+}
+.match-list li.defeat {
+  --result: #ff9086;
+}
+.match-list b {
+  color: var(--result);
+}
+.match-list li div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  overflow-wrap: anywhere;
+}
+.match-list strong {
+  font-size: 17px;
+}
+.match-list time,
+.match-list small {
+  margin-left: auto;
+  font-size: 12px;
+  color: #b2c8ef;
+}
+.match-list li div + div {
+  color: #d3e5ff;
+  font-size: 13px;
+}
+@media (max-width: 480px) {
+  #profiles {
+    padding: 10px;
+  }
+  #profiles button,
+  #profiles .stats-tabs button,
+  .stats-panel {
+    font-size: 13px;
+  }
+  .stats-panel th,
+  .stats-panel td {
+    padding: 5px 3px;
+  }
+  .career-summary strong {
+    font-size: 16px;
+  }
+}

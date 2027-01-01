@@ -1,0 +1,30 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "pv-saves",
+  "main": "server/saves.mjs",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "PV_SAVE_ORIGINS": "https://db0917.github.io,http://localhost:8080,http://127.0.0.1:8080"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pv-saves-db",
+      "migrations_dir": "server/migrations"
+    }
+  ],
+  "ratelimits": [
+    {
+      "name": "SAVE_REQUESTS",
+      "namespace_id": "80031",
+      "simple": { "limit": 120, "period": 60 }
+    },
+    {
+      "name": "SAVE_CREATES",
+      "namespace_id": "80032",
+      "simple": { "limit": 12, "period": 60 }
+    }
+  ]
+}

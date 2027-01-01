@@ -7,6 +7,7 @@ import { MenuView, GameView, FadeInOut, IntroView } from './view.js';
 import { PikaKeyboard } from './keyboard.js';
 import { PikaAudio } from './audio.js';
 import { PlayerSelection } from './selection.js';
+import { MatchStats } from './match_stats.js';
 import { SKILL_KEYS, SNIPER_AIM_TIME } from './skills.js';
 import { SelectionView } from './selection_view.js';
 import { SmashImpact } from './smash.js';
@@ -49,6 +50,7 @@ export class PikachuVolleyball {
     this.smash = new SmashImpact();
     this.players = [this.physics.player1, this.physics.player2];
     this.choices = [];
+    this.matchStats = null;
     this.keyboardArray = [
       new PikaKeyboard(
         'KeyD',
@@ -310,6 +312,7 @@ export class PikachuVolleyball {
       if (this.selectedWithWho === 0) {
         this.choices[1 - side].enableCpuSkillSelection();
       }
+      if (this.profiles) this.profiles.restore(this.choices);
       // Temporarily cover the menu without resetting its animated messages.
       this.view.menu.container.visible = false;
       this.view.selection.sprite.visible = true;
@@ -347,6 +350,16 @@ export class PikachuVolleyball {
       }
     }
     if (this.choices.every((choice) => choice.ready)) {
+      if (this.saveSelections) this.saveSelections(this.choices);
+      if (
+        this.scoringEnabled &&
+        this.choices.some((choice) => choice.profile)
+      ) {
+        this.matchStats = new MatchStats(
+          this.choices,
+          this.physics.skillCooldownMode
+        );
+      }
       this.view.selection.draw(
         this.choices,
         this.frameCounter,
@@ -553,6 +566,7 @@ export class PikachuVolleyball {
     this.isPlayer2Serve = landingX < GROUND_HALF_WIDTH;
     const scorer = this.isPlayer2Serve ? 1 : 0;
     this.scores[scorer]++;
+    if (this.matchStats) this.matchStats.recordPoint(this.players, scorer);
     const unlocked = this.physics.recordRoundWinner(scorer);
     if (unlocked && this.scores[scorer] < this.winningScore) {
       this.audio.sounds.ready.play(this.isStereoSound ? (scorer ? 1 : -1) : 0);
@@ -564,6 +578,11 @@ export class PikachuVolleyball {
       this.physics.player2.isWinner = scorer === 1;
       this.physics.player1.gameEnded = true;
       this.physics.player2.gameEnded = true;
+      if (this.matchStats) {
+        const match = this.matchStats;
+        this.matchStats = null;
+        this.saveMatch(match, this.scores, this.winningScore);
+      }
     } else {
       this.slowMotion.start(this.normalFPS);
     }
@@ -681,6 +700,7 @@ export class PikachuVolleyball {
    * Called if restart button clicked
    */
   restart() {
+    this.matchStats = null;
     this.physics.reversal = null;
     this.audio.reversal.reset(true);
     this.physics.fishing = null;
@@ -709,6 +729,9 @@ export class PikachuVolleyball {
   }
 
   setSkillCooldownMode(mode) {
+    if (this.matchStats && mode !== this.matchStats.cooldown) {
+      this.matchStats.cooldown = 'mixed';
+    }
     this.physics.skillCooldownMode = mode;
     this.physics.updateSkillMode();
     this.view.selection.cooldownMode = mode;
@@ -718,6 +741,7 @@ export class PikachuVolleyball {
    * @param {boolean} bool true: turn on practice mode, false: turn off practice mode
    */
   set isPracticeMode(bool) {
+    if (bool) this.matchStats = null;
     this._isPracticeMode = bool;
     this.physics.practiceMode = bool;
     this.physics.updateSkillMode();

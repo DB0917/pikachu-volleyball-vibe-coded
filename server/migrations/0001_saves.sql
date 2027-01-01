@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS saves (
+  id TEXT PRIMARY KEY,
+  auth BLOB NOT NULL,
+  code TEXT NOT NULL,
+  revision INTEGER NOT NULL CHECK (revision > 0),
+  savedAt INTEGER NOT NULL
+) STRICT;

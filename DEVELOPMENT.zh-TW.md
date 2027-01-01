@@ -101,9 +101,33 @@
 - 每球重設的資料放在 `initializeForNewRound()`。跨回合保留的資料可在 `startOfNewGame()` 初始化。改球路或球網時，也要檢查 AI 的落點預測。
 - 新增網頁選項時，同步檢查 `src/zh`、`src/en`、`src/ko` 的 HTML。三者共用 `ui.js`。
 
+## Cloudflare Workers + D1 存檔
+
+遊戲前端在 GitHub Pages，Worker 的程式入口是 [server/saves.mjs](server/saves.mjs)。瀏覽器先加密，D1 的 `saves` 表保存 PV1 密文、驗證憑證的雜湊、存檔 ID、版本及備份時間。每個 ID 只保留最新版本。玩家在「遊戲 → 玩家檔案」手動備份和還原，日常選角與對戰仍自動存至瀏覽器。
+
+### 首次部署
+
+使用 Node.js 24，在專案根目錄以 Windows PowerShell 執行。Wrangler 已列在專案的開發依賴中。
+
+1. 新下載的專案先執行 `npm.cmd ci`，已安裝本版套件的環境可跳過。
+2. 執行 `npx.cmd wrangler login`，在瀏覽器登入 Cloudflare 並允許授權。再執行 `npx.cmd wrangler whoami` 確認帳號。若有多個帳號，請在後續步驟選用同一個。
+3. 執行 `npm.cmd run saves:create` 一次，建立 D1 資料庫 `pv-saves-db`（選用亞太區位置提示）。[wrangler.jsonc](wrangler.jsonc) 已按資料庫名稱設定 `DB`。若重跑時提示名稱已存在，先以 `npx.cmd wrangler d1 list` 確認該資料庫屬於本遊戲。
+4. 執行 `npm.cmd run saves:deploy`。確認套用 [0001_saves.sql](server/migrations/0001_saves.sql) 後，Wrangler 會部署 `pv-saves`。若系統要求選擇 workers.dev 子網域，依畫面完成設定。日後修改 Worker 或新增資料表遷移時，只需重跑這個指令。
+5. 複製部署輸出的 HTTPS 網址，例如 `https://pv-saves.example.workers.dev`。用瀏覽器開啟該網址加上 `/health`，看到 `{"service":"pv-saves","version":1}` 即表示 Worker 已經能查詢資料表。若回傳 503，先核對 DB 綁定，執行 `npx.cmd wrangler d1 migrations list DB --remote` 檢查遷移。
+6. 在 GitHub 專案的 Settings → Secrets and variables → Actions → Variables → New repository variable，設定 `PV_SAVE_URL` 為上述 Worker 網址，去掉 `/health`。這個值會公開於遊戲前端，僅填網址。
+7. 將本版變更提交並推送到 `main`，在 GitHub Actions 查看「Deploy to GitHub Pages」。如果只是更新網址，可以在該工作流程按 Run workflow 重新建置。Pages 部署只更新靜態遊戲，Worker 由步驟 4 更新。
+8. 進入遊戲建立測試檔案，按「雲端備份 → 測試連線」，設定密碼後上傳，保存 ID。用另一個瀏覽器進入「雲端還原」，以同一 ID 和密碼檢查角色、技能及戰績。遇到版本衝突，先匯出本機 Save Code，再決定是否還原。
+
+### 本機開發與資料範圍
+
+- `npm.cmd run saves` 會套用本機遷移並在 `http://127.0.0.1:3000` 啟動 Worker。另一個終端機執行 `npm.cmd start`，開啟 `http://localhost:8080/zh/`。本機 D1 在 `.wrangler/`，與正式 D1 各自獨立。若要測試正式資料庫，可在遊戲的存檔伺服器欄填入 Worker 網址。
+- 舊版的本機玩家或離線 Save Code 可直接在遊戲中選用或匯入，再上傳至新伺服器。更換伺服器時首次備份會產生新的存檔 ID。刪除本機玩家檔案不會刪除雲端的副本。
+- 網頁來源清單在 `wrangler.jsonc` 的 `PV_SAVE_ORIGINS`，預設允許 `https://db0917.github.io` 和兩個本機開發來源。使用自訂網域時加入完整來源（不含路徑）並重新部署 Worker。
+- 這版開放建立備份，讀取和更新需驗證。總上限為 1,000 份，依 Cloudflare 節點設定每分鐘約 120 次存檔請求與 12 次新建請求。
+
 ## 驗證
 
-用 Node.js 18 以上執行 `npm test`，檢查圖集、動作時序與落地特效。執行 `npm run build` 會重建 `dist/`。修改畫面後，在瀏覽器確認左右朝向、跳躍與撲球、得分慢動作及下一球發球。測試模式切換時，也要確認練習模式不計分。
+用 Node.js 24 執行 `npm test`，檢查圖集、動作時序與落地特效。執行 `npm run build` 會重建 `dist/`。修改畫面後，在瀏覽器確認左右朝向、跳躍與撲球、得分慢動作及下一球發球。測試模式切換時，也要確認練習模式不計分。
 
 ## 逆轉向量
 

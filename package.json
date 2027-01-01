@@ -5,6 +5,9 @@
   "private": true,
   "scripts": {
     "test": "node --test",
+    "saves": "wrangler d1 migrations apply DB --local --force && wrangler dev --local --ip 127.0.0.1 --port 3000",
+    "saves:create": "wrangler d1 create pv-saves-db --location apac --no-update-config",
+    "saves:deploy": "wrangler d1 migrations apply DB --remote && wrangler deploy",
     "start": "webpack serve --config webpack.dev.js",
     "build": "webpack --config webpack.prod.js"
   },
@@ -27,12 +30,14 @@
     "eslint": "^8.17.0",
     "eslint-plugin-prettier": "^4.0.0",
     "html-webpack-plugin": "^5.5.0",
+    "miniflare": "5.20261217.1",
     "prettier": "^2.6.2",
     "webpack": "^5.76.0",
     "webpack-cli": "^4.9.2",
     "webpack-dev-server": "^4.9.1",
     "webpack-merge": "^5.8.0",
-    "workbox-webpack-plugin": "^6.5.3"
+    "workbox-webpack-plugin": "^6.5.3",
+    "wrangler": "4.177.0"
   },
   "dependencies": {
     "@pixi/canvas-display": "^6.4.2",

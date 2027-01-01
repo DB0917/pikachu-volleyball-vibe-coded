@@ -45,6 +45,7 @@ class CooldownSkill {
     this.secondsLeft = 0;
     this.freeUse = false;
     this.timeBased = false;
+    this.uses = 0;
   }
 
   get remaining() {
@@ -68,6 +69,7 @@ class CooldownSkill {
 
   spend() {
     if (this.freeUse) return;
+    this.uses++;
     this.wins = 0;
     this.secondsLeft = this.cooldownSeconds;
   }
@@ -230,6 +232,7 @@ class Dash extends CooldownSkill {
 
   spend() {
     if (this.freeUse || !this.charges) return;
+    this.uses++;
     if (this.wins) this.wins--;
     if (this.timedCharges === this.capacity)
       this.secondsLeft = this.cooldownSeconds;
