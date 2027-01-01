@@ -7,11 +7,14 @@ import { join } from 'node:path';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { createProfile, Profiles } from '../src/resources/js/profiles.js';
 import {
+  displayId,
+  parseSaveId,
+  storageId,
+} from '../src/resources/js/save_id.js';
+import {
   checkServer,
   defaultServer,
-  displayId,
   downloadSave,
-  newSaveId,
   serverOrigin,
   uploadSave,
 } from '../src/resources/js/cloud_saves.js';
@@ -19,6 +22,7 @@ import {
 if (!globalThis.crypto) globalThis.crypto = webcrypto;
 const config = JSON.parse(readFileSync('wrangler.jsonc', 'utf8'));
 const migration = readFileSync('server/migrations/0001_saves.sql', 'utf8');
+const legacyId = '0123456789abcdef01234567';
 
 async function startApi(t, dir, migrate = true) {
   const api = new Miniflare(
@@ -100,6 +104,50 @@ test('accepts Workers origins and local development only for plaintext HTTP', ()
   }
 });
 
+test('custom names have stable keys and legacy IDs still use their original slots', async () => {
+  const id = parseSaveId(' 小雷_DB-09 ');
+  assert.equal(displayId(id), '小雷_DB-09');
+  assert.equal(await storageId(id), '9ec2daf3a24cddc7d0924ee9');
+  assert.equal(await storageId(id.toLowerCase()), await storageId(id));
+  assert.notEqual(await storageId('小雷_DB09'), await storageId(id));
+  assert.equal(parseSaveId('Cafe\u0301'), 'Café');
+  assert.equal(parseSaveId('a'.repeat(20)), 'a'.repeat(20));
+  for (const input of [
+    '',
+    'a',
+    'a'.repeat(21),
+    '--',
+    'A B',
+    'abc/def',
+    '<id>',
+  ]) {
+    assert.throws(() => parseSaveId(input), /saveId/);
+  }
+  assert.equal(displayId(legacyId), '012345-6789AB-CDEF01-234567');
+  assert.equal(parseSaveId(displayId(legacyId)), legacyId);
+  assert.equal(await storageId(legacyId), legacyId);
+});
+
+test('duplicate custom IDs never replace a backup, even with the right password', async (t) => {
+  const { origin } = await startApi(t);
+  const pw = 'test password';
+  const first = createProfile('甲');
+  const second = createProfile('乙');
+  const link = await uploadSave(origin, '小雷_DB-09', pw, first, 0);
+  assert.equal(link.id, '小雷_DB-09');
+  for (const password of [pw, 'other password']) {
+    await assert.rejects(
+      uploadSave(origin, '小雷_db-09', password, second, 0),
+      /idTaken/
+    );
+  }
+  const restored = await downloadSave(origin, '小雷_db-09', pw);
+  assert.deepEqual(restored.profile, first);
+  assert.equal(restored.link.revision, 1);
+  const updated = await uploadSave(origin, restored.link.id, pw, first, 1);
+  assert.equal(updated.revision, 2);
+});
+
 test('cloud links are scoped to their local profile and excluded from portable profile data', () => {
   let raw = null;
   Object.defineProperty(globalThis, 'localStorage', {
@@ -118,7 +166,7 @@ test('cloud links are scoped to their local profile and excluded from portable p
   profiles.load();
   const link = {
     origin: 'https://example.org',
-    id: newSaveId(),
+    id: '小雷_DB-09',
     revision: 1,
     savedAt: Date.now(),
   };
@@ -138,7 +186,7 @@ test('cloud links are scoped to their local profile and excluded from portable p
 test('cross-origin preflight, authentication, data size and storage routes', async (t) => {
   const { origin } = await startApi(t);
   assert.equal(await checkServer(origin), origin);
-  const url = origin + '/v1/saves/' + newSaveId();
+  const url = origin + '/v1/saves/' + legacyId;
   const pages = 'https://db0917.github.io';
   const preflight = await fetch(url, {
     method: 'OPTIONS',
@@ -172,7 +220,7 @@ test('cross-origin preflight, authentication, data size and storage routes', asy
 test('D1 persists encrypted PV1 across restarts and rejects stale and unauthorized writes', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pv-saves-'));
   const first = await startApi(t, dir);
-  const id = newSaveId();
+  const id = legacyId;
   const password = 'test password 一';
   const profile = createProfile('cloud-player');
   profile.progress.custom = { games: 42 };

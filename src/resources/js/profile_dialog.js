@@ -1,27 +1,25 @@
 import { Profiles, createProfile, exportCode, importCode } from './profiles.js';
 import { setupStats } from './profile_stats.js';
-import {
-  checkServer,
-  defaultServer,
-  displayId,
-  downloadSave,
-  newSaveId,
-  serverOrigin,
-  uploadSave,
-} from './cloud_saves.js';
+import { defaultServer, downloadSave, uploadSave } from './cloud_saves.js';
+import { displayId, parseSaveId } from './save_id.js';
 
 const language = ['en', 'zh', 'ko'].indexOf(document.documentElement.lang);
 const t = (en, zh, ko) => [en, zh, ko][language] || en;
 const messages = {
   address: t(
-    'Enter an HTTPS server URL or local address.',
-    '請填入 HTTPS 伺服器網址或本機位址。',
-    'HTTPS 또는 로컬 서버 주소를 입력하세요.'
+    'Cloud saves are not configured on this site.',
+    '此網站尚未設定雲端存檔。',
+    '이 사이트에는 클라우드 저장이 설정되지 않았습니다.'
   ),
   saveId: t(
-    'Check your backup ID.',
-    '請檢查存檔 ID，需為 24 碼。',
-    '저장 ID를 확인하세요.'
+    'Use 2–20 letters or numbers. Hyphens and underscores are allowed. Legacy IDs also work.',
+    'ID 請用 2～20 個文字或數字，可含 - 和 _。舊版 24 碼 ID 也能使用。',
+    'ID는 문자 또는 숫자 2~20자로 입력하세요. -와 _, 기존 24자리 ID도 사용할 수 있습니다.'
+  ),
+  idTaken: t(
+    'ID already in use. Choose another ID or restore your existing backup.',
+    '此 ID 已有人使用。請換一個 ID，或用「雲端還原」取回自己的備份。',
+    '이미 사용 중인 ID입니다. 다른 ID를 선택하거나 기존 백업을 복원하세요.'
   ),
   credentials: t(
     'Check your backup ID and password.',
@@ -34,9 +32,9 @@ const messages = {
     '버전이 다릅니다. 로컬 코드를 내보낸 뒤 최신 백업을 복원하세요.'
   ),
   offline: t(
-    'Cannot reach the save server. Check the URL and connection.',
-    '無法連上存檔伺服器，請確認網址與連線。',
-    '저장 서버 주소와 연결을 확인하세요.'
+    'Cannot reach the save server. Check your connection.',
+    '無法連上存檔伺服器，請確認網路連線。',
+    '저장 서버에 연결할 수 없습니다. 네트워크 연결을 확인하세요.'
   ),
   origin: t(
     'This site is not allowed by the server.',
@@ -146,26 +144,21 @@ export function setupProfiles(game, pause, resume) {
       <small id="backup-time" hidden></small>
       <section class="profile-stats" hidden></section>
       <form autocomplete="off">
-        <div id="server-settings">
-          <label for="server-url">${t(
-            'Save server',
-            '存檔伺服器',
-            '저장 서버'
-          )}</label>
-          <div class="server-address">
-            <input id="server-url" name="address" type="url" required placeholder="https://pv-saves.example.workers.dev" spellcheck="false">
-            <button type="button" id="test-server">${t(
-              'Test',
-              '測試連線',
-              '연결 테스트'
-            )}</button>
-          </div>
-        </div>
         <label>${t(
           'Backup ID',
           '存檔 ID',
           '저장 ID'
-        )}<input name="slot" required maxlength="48" spellcheck="false" placeholder="XXXXXX-XXXXXX-XXXXXX-XXXXXX"></label>
+        )}<input name="slot" required maxlength="48" autocomplete="username" autocapitalize="none" spellcheck="false" aria-describedby="slot-hint"></label>
+        <small id="slot-hint" hidden>${t(
+          '2–20 characters · letters, numbers, - or _ · case-insensitive',
+          '2～20 字，可用中文、英文字母、數字、- 和 _，不分大小寫。',
+          '2~20자 · 문자, 숫자, -, _ 사용 가능 · 대소문자 구분 없음'
+        )}</small>
+        <small id="slot-change" hidden>${t(
+          'A new ID creates a separate backup. The original stays unchanged.',
+          '更換 ID 會另存一份備份，原 ID 的備份會保留。',
+          'ID를 바꾸면 새 백업이 생성되며 기존 백업도 유지됩니다.'
+        )}</small>
         <label>${t(
           'Name',
           '玩家名稱',
@@ -198,17 +191,45 @@ export function setupProfiles(game, pause, resume) {
   const status = dialog.querySelector('output');
   const showStats = setupStats(dialog.querySelector('.profile-stats'));
   const form = dialog.querySelector('form');
-  const { nickname, code, password, repeat, address, slot } = form.elements;
+  const { nickname, code, password, repeat, slot } = form.elements;
   const submit = form.querySelector('[type="submit"]');
-  const testServer = dialog.querySelector('#test-server');
+  const slotHint = form.querySelector('#slot-hint');
+  const slotChange = form.querySelector('#slot-change');
   const backupTime = dialog.querySelector('#backup-time');
   const buttons = {};
   let side = 0;
   let mode;
-  let backupRevision = 0;
+  let server;
+  let backupLink;
   let busy = false;
 
-  function setMode(next, server) {
+  function updatingBackup() {
+    if (!backupLink) return false;
+    try {
+      return (
+        parseSaveId(slot.value).toLowerCase() === backupLink.id.toLowerCase()
+      );
+    } catch {
+      return false;
+    }
+  }
+
+  function refreshBackup() {
+    const updating = updatingBackup();
+    slotHint.hidden = updating;
+    slotChange.hidden = !backupLink || updating;
+    password.autocomplete = updating ? 'current-password' : 'new-password';
+    submit.textContent = updating
+      ? t('Update backup', '更新雲端備份', '백업 업데이트')
+      : t('Create backup', '建立雲端備份', '백업 생성');
+  }
+
+  slot.oninput = () => {
+    status.textContent = '';
+    if (mode === 'backup') refreshBackup();
+  };
+
+  function setMode(next) {
     mode = next;
     form.reset();
     status.textContent = '';
@@ -216,15 +237,11 @@ export function setupProfiles(game, pause, resume) {
     const profile = profiles.active(side);
     const previous = profile && profiles.links[profile.id];
     const cloud = mode === 'backup' || mode === 'restore';
-    if (cloud) {
-      address.value = server ?? defaultServer(previous?.origin);
-    }
-    // A revision belongs to one database. First backup to a different
-    // server gets its own ID, leaving the previous copy intact.
-    const link = !cloud || previous?.origin === address.value ? previous : null;
-    backupRevision = link?.revision || 0;
+    server = cloud ? defaultServer(previous?.origin) : '';
+    const link = !cloud || previous?.origin === server ? previous : null;
+    backupLink = mode === 'backup' ? link : null;
     const receipt = mode === 'receipt';
-    const createPassword = mode === 'export' || (mode === 'backup' && !link);
+    const createPassword = mode === 'export' || mode === 'backup';
     showStats(mode ? null : profile);
     backupTime.hidden = !link || Boolean(mode);
     if (link)
@@ -232,16 +249,9 @@ export function setupProfiles(game, pause, resume) {
         t('Last backup · ', '上次備份 · ', '마지막 백업 · ') +
         new Date(link.savedAt).toLocaleString();
     dialog.querySelector('#profile-intro').hidden = cloud;
-    dialog.querySelector('#server-settings').hidden = address.disabled = !cloud;
-    testServer.disabled = !cloud;
-    if (cloud) {
-      slot.value = link
-        ? displayId(link.id)
-        : mode === 'backup'
-        ? displayId(newSaveId())
-        : '';
-    }
-    slot.readOnly = mode === 'backup' || receipt;
+    slotHint.hidden = slotChange.hidden = true;
+    if (cloud && link) slot.value = displayId(link.id);
+    slot.readOnly = receipt;
     for (const [name, btn] of Object.entries(buttons))
       btn.setAttribute('aria-pressed', name === mode);
     for (const [input, visible] of [
@@ -249,7 +259,7 @@ export function setupProfiles(game, pause, resume) {
       [code, mode === 'import' || mode === 'copy'],
       [slot, cloud || receipt],
       [password, cloud || mode === 'import' || mode === 'export'],
-      [repeat, createPassword],
+      [repeat, mode === 'export'],
     ]) {
       input.disabled = !visible;
       input.parentElement.hidden = !visible;
@@ -263,38 +273,17 @@ export function setupProfiles(game, pause, resume) {
     form.querySelector('p').hidden = !createPassword;
     const labels = {
       ...actions,
-      backup: link
-        ? t('Update backup', '更新雲端備份', '백업 업데이트')
-        : t('Upload encrypted save', '上傳加密備份', '암호화 백업 업로드'),
       restore: t('Download and restore', '下載並還原', '다운로드 및 복원'),
       receipt: t('Copy backup ID', '複製存檔 ID', '저장 ID 복사'),
       copy: t('Copy Save Code', '複製 Save Code', '코드 복사'),
     };
     submit.textContent = labels[mode] || '';
-    if (mode && !busy)
-      form.querySelector('input:enabled,textarea:enabled').focus();
-  }
-
-  function refreshServer() {
-    const endpoint = serverOrigin(address.value);
-    const previous = profiles.links[profiles.active(side)?.id];
-    const reuse = previous && endpoint === previous.origin;
-    if (mode === 'backup' && Boolean(reuse) !== Boolean(backupRevision)) {
-      setMode('backup', endpoint);
-      return false;
+    if (mode === 'backup') refreshBackup();
+    if (mode && !busy) {
+      if (cloud && link) password.focus();
+      else form.querySelector('input:enabled,textarea:enabled').focus();
     }
-    address.value = endpoint;
-    return true;
   }
-
-  address.onchange = () => {
-    try {
-      refreshServer();
-      status.textContent = '';
-    } catch {
-      status.textContent = messages.address;
-    }
-  };
 
   function render() {
     setMode(null);
@@ -375,34 +364,14 @@ export function setupProfiles(game, pause, resume) {
       .append(btn);
   }
 
-  testServer.onclick = async () => {
-    if (busy) return;
-    busy = fieldset.disabled = true;
-    status.textContent = '…';
-    try {
-      address.value = await checkServer(address.value);
-      status.textContent = t(
-        'Connected.',
-        '存檔伺服器連線成功。',
-        '연결되었습니다.'
-      );
-    } catch (error) {
-      status.textContent = messages[error.message] || messages.offline;
-    } finally {
-      busy = fieldset.disabled = false;
-      status.scrollIntoView({ block: 'nearest' });
-    }
-  };
-
   async function backup() {
-    if (!refreshServer()) return;
     const profile = profiles.active(side);
     const link = await uploadSave(
-      address.value,
+      server,
       slot.value,
       password.value,
       profile,
-      backupRevision
+      updatingBackup() ? backupLink.revision : 0
     );
     setMode('receipt');
     slot.value = displayId(link.id);
@@ -458,7 +427,7 @@ export function setupProfiles(game, pause, resume) {
       } else {
         const { profile: p, link } =
           mode === 'restore'
-            ? await downloadSave(address.value, slot.value, password.value)
+            ? await downloadSave(server, slot.value, password.value)
             : {
                 profile: await importCode(code.value, password.value),
                 link: null,

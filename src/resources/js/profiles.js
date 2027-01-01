@@ -1,4 +1,5 @@
 import { addResult, validStats } from './match_stats.js';
+import { validSaveId } from './save_id.js';
 
 // PV1 fixes the KDF parameters and byte layout for portable, offline saves.
 const KEY = 'pv-offline-profiles';
@@ -173,8 +174,7 @@ export class Profiles {
       const link = links?.[id];
       if (
         link &&
-        typeof link.id === 'string' &&
-        /^[0-9a-f]{24}$/.test(link.id) &&
+        validSaveId(link.id) &&
         Number.isSafeInteger(link.revision) &&
         link.revision > 0 &&
         Number.isSafeInteger(link.savedAt) &&

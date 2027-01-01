@@ -1,4 +1,5 @@
 import { cloudCredential, exportCode, importCode } from './profiles.js';
+import { parseSaveId, storageId } from './save_id.js';
 
 const localHosts = ['localhost', '127.0.0.1', '[::1]'];
 
@@ -29,16 +30,6 @@ export function serverOrigin(value) {
   )
     throw Error('address');
   return url.origin;
-}
-
-export function newSaveId() {
-  return Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) =>
-    byte.toString(16).padStart(2, '0')
-  ).join('');
-}
-
-export function displayId(id) {
-  return id.match(/.{6}/g).join('-').toUpperCase();
 }
 
 const errors = {
@@ -79,14 +70,13 @@ export async function checkServer(address) {
   return origin;
 }
 
-async function transfer(address, input, password, upload) {
+async function transfer(address, id, password, upload) {
   const origin = serverOrigin(address);
-  const id = input.replace(/[-\s]/g, '').toLowerCase();
-  if (!/^[a-f0-9]{24}$/.test(id)) throw Error('saveId');
-  const credential = await cloudCredential(password, id);
+  const key = await storageId(id);
+  const credential = await cloudCredential(password, key);
   const headers = { Authorization: 'Bearer ' + credential };
   if (upload) headers['Content-Type'] = 'application/json';
-  const result = await request(origin + '/v1/saves/' + id, {
+  const result = await request(origin + '/v1/saves/' + key, {
     method: upload ? 'PUT' : 'GET',
     headers,
     body: upload ? JSON.stringify(upload) : undefined,
@@ -106,12 +96,20 @@ async function transfer(address, input, password, upload) {
   return { link, profile: await importCode(code, password) };
 }
 
-export async function uploadSave(address, id, password, profile, revision) {
+export async function uploadSave(address, input, password, profile, revision) {
+  const id = parseSaveId(input);
   const code = await exportCode(profile, password);
-  const { link } = await transfer(address, id, password, { revision, code });
-  return link;
+  try {
+    const { link } = await transfer(address, id, password, { revision, code });
+    return link;
+  } catch (error) {
+    // A create cannot overwrite an existing ID, even with the same password.
+    if (revision === 0 && ['credentials', 'conflict'].includes(error.message))
+      throw Error('idTaken');
+    throw error;
+  }
 }
 
-export function downloadSave(address, id, password) {
-  return transfer(address, id, password);
+export async function downloadSave(address, input, password) {
+  return transfer(address, parseSaveId(input), password);
 }

@@ -116,11 +116,17 @@
 5. 複製部署輸出的 HTTPS 網址，例如 `https://pv-saves.example.workers.dev`。用瀏覽器開啟該網址加上 `/health`，看到 `{"service":"pv-saves","version":1}` 即表示 Worker 已經能查詢資料表。若回傳 503，先核對 DB 綁定，執行 `npx.cmd wrangler d1 migrations list DB --remote` 檢查遷移。
 6. 在 `db0917.github.io` 上，未綁定伺服器的玩家會自動填入 `https://pv-saves.db0917.workers.dev`，可直接跳到下一步。若使用其他網域或要指定另一個 Worker，在 GitHub 專案的 Settings → Secrets and variables → Actions → Variables → New repository variable 設定 `PV_SAVE_URL`，去掉 `/health`。此值會公開於遊戲前端，並優先於玩家已綁定的網址。
 7. 將本版變更提交並推送到 `main`，在 GitHub Actions 查看「Deploy to GitHub Pages」。如果只是更新網址，可以在該工作流程按 Run workflow 重新建置。Pages 部署只更新靜態遊戲，Worker 由步驟 4 更新。
-8. 進入遊戲建立測試檔案，按「雲端備份 → 測試連線」，設定密碼後上傳，保存 ID。用另一個瀏覽器進入「雲端還原」，以同一 ID 和密碼檢查角色、技能及戰績。遇到版本衝突，先匯出本機 Save Code，再決定是否還原。
+8. 進入遊戲建立測試檔案，按「雲端備份」，自訂存檔 ID 和至少 8 字元的密碼後上傳。用另一個瀏覽器進入「雲端還原」，以同一 ID 和密碼檢查角色、技能及戰績。遇到版本衝突，先匯出本機 Save Code，再決定是否還原。
+
+### 存檔 ID
+
+- 1P 和 2P 可以各自設定 ID。自訂 ID 可用 2～20 個文字或數字，也能加入 `-` 和 `_`，至少要有一個文字或數字。ID 不分大小寫，密碼區分大小寫。忘記密碼無法取回備份。
+- 同一份本機檔案沿用已綁定的 ID 會更新備份，改用新 ID 則另存並保留舊備份。其他裝置必須先還原才能更新，建立備份不會覆寫已使用的 ID。
+- [save_id.js](src/resources/js/save_id.js) 將自訂 ID 去除首尾空白、做 NFC 正規化、轉小寫，再加上固定前綴 `pv-save-id-v1:`，以 SHA-256 結果前 12 位元組的十六進位字串作為 Worker 的存檔鍵。舊版 24 碼 ID 直接沿用原鍵。請保持對應規則穩定，否則既有玩家將找不到備份。
 
 ### 本機開發與資料範圍
 
-- `npm.cmd run saves` 會套用本機遷移並在 `http://127.0.0.1:3000` 啟動 Worker。另一個終端機執行 `npm.cmd start`，開啟 `http://localhost:8080/zh/`。本機 D1 在 `.wrangler/`，與正式 D1 各自獨立。若要測試正式資料庫，可在遊戲的存檔伺服器欄填入 Worker 網址。
+- `npm.cmd run saves` 會套用本機遷移並在 `http://127.0.0.1:3000` 啟動 Worker。另一個終端機執行 `npm.cmd start`，開啟 `http://localhost:8080/zh/`。本機 D1 在 `.wrangler/`，與正式 D1 各自獨立。遊戲介面不顯示伺服器網址。若要測試正式資料庫，在啟動前於 PowerShell 設定 `$env:PV_SAVE_URL = 'https://pv-saves.db0917.workers.dev'`。
 - 舊版的本機玩家或離線 Save Code 可直接在遊戲中選用或匯入，再上傳至新伺服器。更換伺服器時首次備份會產生新的存檔 ID。刪除本機玩家檔案不會刪除雲端的副本。
 - 網頁來源清單在 `wrangler.jsonc` 的 `PV_SAVE_ORIGINS`，預設允許 `https://db0917.github.io` 和兩個本機開發來源。使用自訂網域時加入完整來源（不含路徑）並重新部署 Worker。
 - 這版開放建立備份，讀取和更新需驗證。總上限為 1,000 份，依 Cloudflare 節點設定每分鐘約 120 次存檔請求與 12 次新建請求。

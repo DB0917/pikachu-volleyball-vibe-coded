@@ -656,17 +656,13 @@ input.toggle-switch:checked + label::before {
   margin-top: 6px;
   color: #b8d6ff;
 }
-#profiles .server-address {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 4px;
+#profiles form small:not([hidden]) {
+  display: block;
+  color: #b8d6ff;
+  margin-bottom: 6px;
 }
-#profiles .server-address input {
-  margin: 0;
-}
-#profiles #test-server {
-  flex-shrink: 0;
+#profiles #slot-change {
+  color: #ffda53;
 }
 #profiles #profile-intro[hidden] ~ fieldset {
   margin-top: 10px;
