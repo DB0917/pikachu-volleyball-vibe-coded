@@ -8,6 +8,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { createProfile, Profiles } from '../src/resources/js/profiles.js';
 import {
   checkServer,
+  defaultServer,
   displayId,
   downloadSave,
   newSaveId,
@@ -55,6 +56,32 @@ async function startApi(t, dir, migrate = true) {
 test('health check requires a migrated D1 binding', async (t) => {
   const { origin } = await startApi(t, undefined, false);
   assert.equal((await fetch(origin + '/health')).status, 503);
+});
+
+test('Pages prefills its Worker without redirecting existing saves or other hosts', () => {
+  const original = process.env.PV_SAVE_URL;
+  try {
+    const host = 'db0917.github.io';
+    const previous = 'https://old.example.org';
+    for (const value of ['', '  ']) {
+      process.env.PV_SAVE_URL = value;
+      assert.equal(
+        defaultServer(undefined, host),
+        'https://pv-saves.db0917.workers.dev'
+      );
+      assert.equal(defaultServer(previous, host), previous);
+      assert.equal(
+        defaultServer(undefined, 'localhost'),
+        'http://127.0.0.1:3000'
+      );
+      assert.equal(defaultServer(undefined, 'fork.github.io'), '');
+    }
+    process.env.PV_SAVE_URL = ' https://new.example.org/ ';
+    assert.equal(defaultServer(previous, host), 'https://new.example.org');
+  } finally {
+    if (original === undefined) delete process.env.PV_SAVE_URL;
+    else process.env.PV_SAVE_URL = original;
+  }
 });
 
 test('accepts Workers origins and local development only for plaintext HTTP', () => {

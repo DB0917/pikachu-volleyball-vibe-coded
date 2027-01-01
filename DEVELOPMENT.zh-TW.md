@@ -114,7 +114,7 @@
 3. 執行 `npm.cmd run saves:create` 一次，建立 D1 資料庫 `pv-saves-db`（選用亞太區位置提示）。[wrangler.jsonc](wrangler.jsonc) 已按資料庫名稱設定 `DB`。若重跑時提示名稱已存在，先以 `npx.cmd wrangler d1 list` 確認該資料庫屬於本遊戲。
 4. 執行 `npm.cmd run saves:deploy`。確認套用 [0001_saves.sql](server/migrations/0001_saves.sql) 後，Wrangler 會部署 `pv-saves`。若系統要求選擇 workers.dev 子網域，依畫面完成設定。日後修改 Worker 或新增資料表遷移時，只需重跑這個指令。
 5. 複製部署輸出的 HTTPS 網址，例如 `https://pv-saves.example.workers.dev`。用瀏覽器開啟該網址加上 `/health`，看到 `{"service":"pv-saves","version":1}` 即表示 Worker 已經能查詢資料表。若回傳 503，先核對 DB 綁定，執行 `npx.cmd wrangler d1 migrations list DB --remote` 檢查遷移。
-6. 在 GitHub 專案的 Settings → Secrets and variables → Actions → Variables → New repository variable，設定 `PV_SAVE_URL` 為上述 Worker 網址，去掉 `/health`。這個值會公開於遊戲前端，僅填網址。
+6. 在 `db0917.github.io` 上，未綁定伺服器的玩家會自動填入 `https://pv-saves.db0917.workers.dev`，可直接跳到下一步。若使用其他網域或要指定另一個 Worker，在 GitHub 專案的 Settings → Secrets and variables → Actions → Variables → New repository variable 設定 `PV_SAVE_URL`，去掉 `/health`。此值會公開於遊戲前端，並優先於玩家已綁定的網址。
 7. 將本版變更提交並推送到 `main`，在 GitHub Actions 查看「Deploy to GitHub Pages」。如果只是更新網址，可以在該工作流程按 Run workflow 重新建置。Pages 部署只更新靜態遊戲，Worker 由步驟 4 更新。
 8. 進入遊戲建立測試檔案，按「雲端備份 → 測試連線」，設定密碼後上傳，保存 ID。用另一個瀏覽器進入「雲端還原」，以同一 ID 和密碼檢查角色、技能及戰績。遇到版本衝突，先匯出本機 Save Code，再決定是否還原。
 

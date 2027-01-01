@@ -2,11 +2,13 @@ import { cloudCredential, exportCode, importCode } from './profiles.js';
 
 const localHosts = ['localhost', '127.0.0.1', '[::1]'];
 
-export function defaultServer(previous) {
-  if (process.env.PV_SAVE_URL)
-    return process.env.PV_SAVE_URL.trim().replace(/\/$/, '');
+export function defaultServer(previous, hostname = location.hostname) {
+  const configured = (process.env.PV_SAVE_URL || '').trim();
+  if (configured) return configured.replace(/\/$/, '');
   if (previous) return previous;
-  return localHosts.includes(location.hostname) ? 'http://127.0.0.1:3000' : '';
+  if (hostname === 'db0917.github.io')
+    return 'https://pv-saves.db0917.workers.dev';
+  return localHosts.includes(hostname) ? 'http://127.0.0.1:3000' : '';
 }
 
 export function serverOrigin(value) {
