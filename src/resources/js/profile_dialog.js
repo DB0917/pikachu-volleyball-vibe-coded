@@ -1,4 +1,11 @@
-import { Profiles, createProfile, exportCode, importCode } from './profiles.js';
+import {
+  Profiles,
+  backupKey,
+  createProfile,
+  exportCode,
+  importCode,
+} from './profiles.js';
+import { MatchBackups } from './match_backups.js';
 import { setupStats } from './profile_stats.js';
 import { defaultServer, downloadSave, uploadSave } from './cloud_saves.js';
 import { displayId, parseSaveId } from './save_id.js';
@@ -6,6 +13,11 @@ import { displayId, parseSaveId } from './save_id.js';
 const language = ['en', 'zh', 'ko'].indexOf(document.documentElement.lang);
 const t = (en, zh, ko) => [en, zh, ko][language] || en;
 const messages = {
+  syncing: t(
+    'Backup in progress. Try again in a moment.',
+    '正在備份，請稍後再試。',
+    '백업 중입니다. 잠시 후 다시 시도하세요.'
+  ),
   address: t(
     'Cloud saves are not configured on this site.',
     '此網站尚未設定雲端存檔。',
@@ -125,9 +137,9 @@ export function setupProfiles(game, pause, resume) {
       )} ×</button>
     </header>
     <p id="profile-intro">${t(
-      'Selections and results autosave here. Back up manually to transfer your profile.',
-      '選角與戰績自動存至本機。換裝置前，請手動備份至雲端或匯出 Save Code。',
-      '선택과 전적은 기기에 자동 저장됩니다. 기기를 바꾸기 전에 클라우드에 백업하거나 코드를 내보내세요.'
+      'Selections and results save locally. Back up or restore once to sync after each match until you sign out or reload.',
+      '選角與戰績自動存至本機。雲端備份或還原成功後，每場結束會自動備份，直到登出或重新整理頁面。',
+      '선택과 전적은 기기에 저장됩니다. 클라우드 백업 또는 복원 후 로그아웃하거나 새로고침할 때까지 매 경기 종료 시 자동 백업됩니다.'
     )}</p>
     <p id="profile-match-note" hidden>${t(
       'This match counts for the original players. Profile switches apply next match.',
@@ -141,7 +153,12 @@ export function setupProfiles(game, pause, resume) {
       <label id="profile-label"></label><select aria-labelledby="profile-label"></select>
       <div class="profile-actions"></div>
       <div class="profile-actions cloud-actions"></div>
-      <small id="backup-time" hidden></small>
+      <small id="backup-time" role="status" hidden></small>
+      <button type="button" id="cloud-logout" hidden>${t(
+        'Sign out of cloud saves',
+        '登出雲端存檔',
+        '클라우드 로그아웃'
+      )}</button>
       <section class="profile-stats" hidden></section>
       <form autocomplete="off">
         <label>${t(
@@ -196,12 +213,52 @@ export function setupProfiles(game, pause, resume) {
   const slotHint = form.querySelector('#slot-hint');
   const slotChange = form.querySelector('#slot-change');
   const backupTime = dialog.querySelector('#backup-time');
+  const logout = dialog.querySelector('#cloud-logout');
   const buttons = {};
   let side = 0;
   let mode;
   let server;
   let backupLink;
   let busy = false;
+  const backups = new MatchBackups(profiles, (id) => {
+    if (profiles.active(side)?.id === id) refreshCloud();
+  });
+  window.addEventListener('online', () => backups.reconnect());
+
+  function refreshCloud() {
+    const profile = profiles.active(side);
+    const link = profiles.links[profile?.id];
+    const session = backups.session(profile?.id);
+    const saving = Boolean(session?.saving);
+    buttons.backup.disabled = !profile || saving;
+    buttons.restore.disabled = saving;
+    buttons.remove.disabled = !profile || saving || inMatch(profile.id);
+    logout.hidden = Boolean(mode) || !session?.key;
+    logout.disabled = saving;
+    backupTime.hidden = !link || Boolean(mode);
+    if (backupTime.hidden) return;
+    let state = t('Auto backup off', '自動備份未啟用', '자동 백업 꺼짐');
+    if (saving) state = t('Syncing…', '雲端備份中…', '백업 중…');
+    else if (session?.error) {
+      state =
+        t('Saved locally only. ', '僅存於本機。', '기기에만 저장됨. ') +
+        (messages[session.error] || messages.storage);
+    } else if (session?.key)
+      state = t('Auto backup on', '自動備份已啟用', '자동 백업 켜짐');
+    backupTime.textContent =
+      displayId(link.id) +
+      ' · ' +
+      state +
+      ' · ' +
+      t('Last backup ', '上次備份 ', '마지막 백업 ') +
+      new Date(link.savedAt).toLocaleString();
+  }
+
+  logout.onclick = () => {
+    backups.logout(profiles.active(side).id);
+    status.textContent = '';
+    refreshCloud();
+  };
 
   function updatingBackup() {
     if (!backupLink) return false;
@@ -216,6 +273,11 @@ export function setupProfiles(game, pause, resume) {
 
   function refreshBackup() {
     const updating = updatingBackup();
+    const signedIn =
+      updating && Boolean(backups.session(profiles.active(side).id)?.key);
+    password.parentElement.hidden = password.disabled = signedIn;
+    form.querySelector('p').hidden = signedIn;
+    if (signedIn) password.value = '';
     slotHint.hidden = updating;
     slotChange.hidden = !backupLink || updating;
     password.autocomplete = updating ? 'current-password' : 'new-password';
@@ -243,11 +305,7 @@ export function setupProfiles(game, pause, resume) {
     const receipt = mode === 'receipt';
     const createPassword = mode === 'export' || mode === 'backup';
     showStats(mode ? null : profile);
-    backupTime.hidden = !link || Boolean(mode);
-    if (link)
-      backupTime.textContent =
-        t('Last backup · ', '上次備份 · ', '마지막 백업 · ') +
-        new Date(link.savedAt).toLocaleString();
+    refreshCloud();
     dialog.querySelector('#profile-intro').hidden = cloud;
     slotHint.hidden = slotChange.hidden = true;
     if (cloud && link) slot.value = displayId(link.id);
@@ -280,7 +338,7 @@ export function setupProfiles(game, pause, resume) {
     submit.textContent = labels[mode] || '';
     if (mode === 'backup') refreshBackup();
     if (mode && !busy) {
-      if (cloud && link) password.focus();
+      if (cloud && link && !password.disabled) password.focus();
       else form.querySelector('input:enabled,textarea:enabled').focus();
     }
   }
@@ -303,9 +361,7 @@ export function setupProfiles(game, pause, resume) {
       select.add(option);
     }
     select.value = profiles.seats[side] || '';
-    const active = profiles.active(side);
-    buttons.export.disabled = buttons.backup.disabled = !active;
-    buttons.remove.disabled = !active || inMatch(active.id);
+    buttons.export.disabled = !profiles.active(side);
   }
 
   function inMatch(id) {
@@ -355,7 +411,11 @@ export function setupProfiles(game, pause, resume) {
             profiles.active(side).name
         )
       ) {
-        update(() => profiles.remove(side));
+        update(() => {
+          const id = profiles.active(side).id;
+          profiles.remove(side);
+          backups.logout(id);
+        });
       }
     };
     const cloud = name === 'backup' || name === 'restore';
@@ -366,21 +426,26 @@ export function setupProfiles(game, pause, resume) {
 
   async function backup() {
     const profile = profiles.active(side);
+    const updating = updatingBackup();
+    const key =
+      (updating && backups.session(profile.id)?.key) ||
+      (await backupKey(password.value));
     const link = await uploadSave(
       server,
       slot.value,
-      password.value,
+      key,
       profile,
-      updatingBackup() ? backupLink.revision : 0
+      updating ? backupLink.revision : 0
     );
     setMode('receipt');
     slot.value = displayId(link.id);
     try {
       profiles.linkBackup(profile, link);
+      backups.login(profile.id, key);
       status.textContent = t(
-        'Backup saved. Keep this ID and your password.',
-        '備份完成。換裝置時請使用這組 ID 和密碼還原。',
-        '백업 완료. ID와 비밀번호를 보관하세요.'
+        'Backup saved. Auto backup is on for this tab.',
+        '備份完成。此分頁已啟用每場自動備份。',
+        '백업 완료. 이 탭에서 매 경기 자동 백업됩니다.'
       );
     } catch {
       status.textContent = t(
@@ -434,6 +499,7 @@ export function setupProfiles(game, pause, resume) {
               };
         const old = profiles.list.find((item) => item.id === p.id);
         if (profiles.seats[1 - side] === p.id) throw Error('taken');
+        if (backups.session(p.id)?.saving) throw Error('syncing');
         if (inMatch(p.id)) {
           status.textContent = t(
             'Finish the match before replacing this profile.',
@@ -462,7 +528,12 @@ export function setupProfiles(game, pause, resume) {
           )
         )
           return;
-        update(() => profiles.assign(side, p, link));
+        const key = link ? await backupKey(password.value) : null;
+        update(() => {
+          profiles.assign(side, p, link);
+          if (link) backups.login(p.id, key);
+          else backups.logout(p.id);
+        });
       }
     } catch (error) {
       status.textContent = messages[error.message] || messages.invalid;
@@ -481,6 +552,7 @@ export function setupProfiles(game, pause, resume) {
   function load() {
     try {
       profiles.load();
+      backups.reconcile();
       return true;
     } catch {
       return false;
@@ -497,7 +569,7 @@ export function setupProfiles(game, pause, resume) {
   }
   game.saveSelections = (choices) => persist(() => profiles.remember(choices));
   game.saveMatch = (match, scores, target) =>
-    persist(() => profiles.finishMatch(match, scores, target));
+    persist(() => backups.finishMatch(match, scores, target));
   button.onclick = () => {
     pause();
     for (const keyboard of game.keyboardArray) keyboard.unsubscribe();

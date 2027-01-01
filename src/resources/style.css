@@ -656,6 +656,11 @@ input.toggle-switch:checked + label::before {
   margin-top: 6px;
   color: #b8d6ff;
 }
+#profiles #cloud-logout {
+  font-size: 13px;
+  padding: 3px 8px;
+  margin-top: 6px;
+}
 #profiles form small:not([hidden]) {
   display: block;
   color: #b8d6ff;

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { webcrypto } from 'node:crypto';
 import { test } from 'node:test';
 import { MatchStats } from '../src/resources/js/match_stats.js';
+import { MatchBackups } from '../src/resources/js/match_backups.js';
 import {
   createProfile,
+  backupKey,
   Profiles,
   exportCode,
   importCode,
@@ -42,6 +44,112 @@ function match(profiles, opponent = 'player') {
     'time'
   );
 }
+
+function connect(profiles, backups, side, key) {
+  const player = profiles.active(side);
+  profiles.linkBackup(player, {
+    origin: 'https://example.org',
+    id: 'player-' + side,
+    revision: 1,
+    savedAt: Date.now(),
+  });
+  backups.login(player.id, key);
+  return player.id;
+}
+
+test('match backups serialize each player separately and skip duplicate results and guests', async () => {
+  const profiles = roster();
+  const calls = [];
+  const upload = (origin, id, key, profile, revision) =>
+    new Promise((resolve) => {
+      calls.push({
+        id,
+        key,
+        profile,
+        revision,
+        complete: () =>
+          resolve({ origin, id, revision: revision + 1, savedAt: Date.now() }),
+      });
+    });
+  const backups = new MatchBackups(profiles, () => {}, upload);
+  const keys = await Promise.all(
+    ['password-left', 'password-right'].map(backupKey)
+  );
+  const left = connect(profiles, backups, 0, keys[0]);
+  const right = connect(profiles, backups, 1, keys[1]);
+  const first = match(profiles);
+  backups.finishMatch(first, [5, 3], 5);
+  backups.finishMatch(first, [5, 3], 5);
+  backups.finishMatch(match(profiles, 'guest'), [4, 5], 5);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(
+    calls.map((c) => c.id),
+    ['player-0', 'player-1']
+  );
+  assert.equal(calls[0].key, keys[0]);
+  assert.equal(calls[1].key, keys[1]);
+  assert.equal(keys[0].extractable, false);
+  assert.equal(profiles.active(0).progress.stats.history.length, 2);
+  assert.equal(profiles.snapshot.includes('password-left'), false);
+  profiles.load();
+  calls[1].complete();
+  calls[0].complete();
+  await Promise.resolve();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2].revision, 2);
+  assert.equal(calls[2].profile.progress.stats.history.length, 2);
+  calls[2].complete();
+  await Promise.resolve();
+  assert.equal(profiles.links[left].revision, 3);
+  assert.equal(profiles.links[right].revision, 2);
+  backups.logout(left);
+  backups.finishMatch(match(profiles, 'cpu'), [5, 0], 5);
+  assert.equal(calls.length, 3);
+  assert.equal(new MatchBackups(profiles, () => {}).session(right), undefined);
+});
+
+test('offline retries retain results, conflicts stop sync and changed links lose access', async () => {
+  const profiles = roster();
+  let failure = 'offline';
+  let attempts = 0;
+  const backups = new MatchBackups(
+    profiles,
+    () => {},
+    async (origin, id, key, profile, revision) => {
+      attempts++;
+      if (failure) throw Error(failure);
+      return { origin, id, revision: revision + 1, savedAt: Date.now() };
+    }
+  );
+  const left = connect(profiles, backups, 0, await backupKey('password-left'));
+  const right = connect(
+    profiles,
+    backups,
+    1,
+    await backupKey('password-right')
+  );
+  profiles.linkBackup(profiles.active(1), {
+    ...profiles.links[right],
+    id: 'different',
+  });
+  backups.finishMatch(match(profiles), [5, 2], 5);
+  await Promise.resolve();
+  assert.equal(backups.session(right), undefined);
+  assert.equal(attempts, 1);
+  assert.equal(backups.session(left).error, 'offline');
+  assert.equal(profiles.active(0).progress.stats.wins, 1);
+  failure = null;
+  backups.reconnect();
+  await Promise.resolve();
+  assert.equal(profiles.links[left].revision, 2);
+  failure = 'conflict';
+  backups.finishMatch(match(profiles), [5, 0], 5);
+  await Promise.resolve();
+  assert.equal(backups.session(left).error, 'conflict');
+  backups.finishMatch(match(profiles), [5, 4], 5);
+  assert.equal(attempts, 3);
+  assert.equal(profiles.active(0).progress.stats.wins, 3);
+});
 
 test('both sides share a match ID, even after a seat change, and repeat settlement is harmless', () => {
   const profiles = roster();

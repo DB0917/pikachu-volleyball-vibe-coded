@@ -30,22 +30,30 @@ function validProfile(p) {
   );
 }
 
-function passwordKey(password, usage) {
+function passwordKey(password) {
   if (!globalThis.crypto?.subtle) throw Error('secure');
+  if (typeof password !== 'string') return password;
   return crypto.subtle.importKey(
     'raw',
     encoder.encode(password),
     'PBKDF2',
     false,
-    [usage]
+    ['deriveKey', 'deriveBits']
   );
+}
+
+// Only retain this non-extractable key in memory for the current page.
+export function backupKey(password) {
+  if (typeof password !== 'string' || password.length < 8)
+    throw Error('invalid');
+  return passwordKey(password);
 }
 
 // A separate salt namespace keeps API authentication independent of the
 // random 16-byte salt used for PV1 encryption. Never send the AES key.
 export async function cloudCredential(password, id) {
   const salt = encoder.encode('pv-save-access-v1:' + id);
-  const key = await passwordKey(password, 'deriveBits');
+  const key = await passwordKey(password);
   const bits = await crypto.subtle.deriveBits(
     { name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt },
     key,
@@ -57,7 +65,7 @@ export async function cloudCredential(password, id) {
 }
 
 async function deriveKey(password, salt) {
-  const key = await passwordKey(password, 'deriveKey');
+  const key = await passwordKey(password);
   return crypto.subtle.deriveKey(
     { name: 'PBKDF2', hash: 'SHA-256', iterations: 600000, salt },
     key,
@@ -76,7 +84,11 @@ function encodeBytes(bytes) {
 
 export async function exportCode(profile, password) {
   if (!globalThis.crypto?.subtle) throw Error('secure');
-  if (!validProfile(profile) || password.length < 8) throw Error('invalid');
+  if (
+    !validProfile(profile) ||
+    (typeof password === 'string' && password.length < 8)
+  )
+    throw Error('invalid');
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await deriveKey(password, salt);
@@ -276,6 +288,8 @@ export class Profiles {
       if (side === -1) return profile;
       return addResult(profile, results[side], match.sides[side].points);
     });
-    if (list.some((p, i) => p !== this.list[i])) this.save(list, this.seats);
+    const changed = list.filter((p, i) => p !== this.list[i]);
+    if (changed.length) this.save(list, this.seats);
+    return changed;
   }
 }
